@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VidyaX API — Free & Open</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@300;400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:          #050a18;
+      --bg2:         #0b1228;
+      --card:        #0f1935;
+      --card-border: rgba(66, 99, 255, 0.18);
+      --blue:        #3a5bff;
+      --blue-bright: #5c7cff;
+      --blue-glow:   rgba(58, 91, 255, 0.35);
+      --blue-dim:    rgba(58, 91, 255, 0.12);
+      --indigo:      #2b35c9;
+      --text:        #e8eeff;
+      --text-dim:    #7a8ab5;
+      --green:       #22d98a;
+      --orange:      #ff9142;
+      --red:         #ff5270;
+      --radius:      14px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      font-weight: 400;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Background grid & orbs ─────────────────────── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(58,91,255,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(58,91,255,.04) 1px, transparent 1px);
+      background-size: 44px 44px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .orb {
+      position: fixed;
+      border-radius: 50%;
+      filter: blur(90px);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .orb1 { width: 480px; height: 480px; background: rgba(43,53,201,.28); top: -120px; left: -120px; }
+    .orb2 { width: 360px; height: 360px; background: rgba(58,91,255,.18); bottom: 5%; right: -80px; }
+    .orb3 { width: 260px; height: 260px; background: rgba(34,217,138,.08); top: 45%; left: 40%; }
+
+    /* ── Navbar ─────────────────────────────────────── */
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 clamp(20px, 5vw, 64px);
+      height: 64px;
+      background: rgba(5, 10, 24, 0.85);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .nav-logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: 1.25rem;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .nav-logo .logo-icon {
+      width: 34px; height: 34px;
+      background: linear-gradient(135deg, var(--blue), var(--indigo));
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem;
+    }
+
+    .nav-links { display: flex; gap: 24px; align-items: center; }
+    .nav-links a {
+      color: var(--text-dim);
+      text-decoration: none;
+      font-size: .875rem;
+      font-weight: 500;
+      transition: color .2s;
+    }
+    .nav-links a:hover { color: var(--blue-bright); }
+
+    .nav-badge {
+      background: var(--blue-dim);
+      border: 1px solid var(--card-border);
+      color: var(--blue-bright);
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: .75rem;
+      font-weight: 600;
+      letter-spacing: .04em;
+    }
+
+    /* ── Hero ────────────────────────────────────────── */
+    .hero {
+      position: relative;
+      z-index: 1;
+      padding: clamp(60px, 10vw, 120px) clamp(20px, 5vw, 64px) clamp(50px, 8vw, 90px);
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--blue-dim);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 6px 16px;
+      font-size: .8rem;
+      font-weight: 600;
+      color: var(--blue-bright);
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      margin-bottom: 28px;
+      animation: fadeUp .6s ease both;
+    }
+
+    .hero-tag .dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(34,217,138,.6); }
+      50% { opacity: .7; box-shadow: 0 0 0 5px rgba(34,217,138,0); }
+    }
+
+    h1 {
+      font-family: 'Syne', sans-serif;
+      font-size: clamp(2.6rem, 6vw, 5rem);
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -.02em;
+      margin-bottom: 22px;
+      animation: fadeUp .6s .1s ease both;
+    }
+
+    h1 span {
+      background: linear-gradient(135deg, #5c7cff 0%, #8ba3ff 50%, #c4d0ff 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-desc {
+      font-size: clamp(.95rem, 2vw, 1.15rem);
+      color: var(--text-dim);
+      max-width: 560px;
+      line-height: 1.7;
+      margin-bottom: 40px;
+      animation: fadeUp .6s .2s ease both;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      animation: fadeUp .6s .3s ease both;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: linear-gradient(135deg, var(--blue), var(--indigo));
+      color: #fff;
+      font-weight: 600;
+      font-size: .95rem;
+      padding: 13px 28px;
+      border-radius: var(--radius);
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      box-shadow: 0 0 30px var(--blue-glow);
+      transition: transform .2s, box-shadow .2s;
+    }
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0 50px var(--blue-glow);
+    }
+    .btn-primary svg { width: 18px; height: 18px; }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: transparent;
+      color: var(--text-dim);
+      font-weight: 500;
+      font-size: .95rem;
+      padding: 13px 24px;
+      border-radius: var(--radius);
+      text-decoration: none;
+      border: 1px solid var(--card-border);
+      transition: color .2s, border-color .2s, background .2s;
+    }
+    .btn-ghost:hover {
+      color: var(--text);
+      border-color: var(--blue);
+      background: var(--blue-dim);
+    }
+
+    /* ── Stats bar ───────────────────────────────────── */
+    .stats {
+      position: relative; z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 clamp(20px, 5vw, 64px) 70px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      animation: fadeUp .6s .4s ease both;
+    }
+
+    .stat-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px 20px;
+      font-size: .875rem;
+    }
+    .stat-chip .icon { font-size: 1.1rem; }
+    .stat-chip strong { color: var(--text); font-weight: 600; }
+    .stat-chip span { color: var(--text-dim); }
+
+    /* ── Section ─────────────────────────────────────── */
+    section {
+      position: relative; z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 0 clamp(20px, 5vw, 64px) 70px;
+    }
+
+    .section-label {
+      font-family: 'Syne', sans-serif;
+      font-size: .72rem;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--blue-bright);
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      font-family: 'Syne', sans-serif;
+      font-size: clamp(1.6rem, 3.5vw, 2.4rem);
+      font-weight: 800;
+      letter-spacing: -.02em;
+      margin-bottom: 10px;
+    }
+
+    .section-sub {
+      color: var(--text-dim);
+      font-size: .95rem;
+      margin-bottom: 40px;
+      max-width: 520px;
+      line-height: 1.6;
+    }
+
+    /* ── Endpoint cards ──────────────────────────────── */
+    .endpoints { display: flex; flex-direction: column; gap: 24px; }
+
+    .ep-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 18px;
+      overflow: hidden;
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .ep-card:hover {
+      border-color: var(--blue);
+      box-shadow: 0 0 30px rgba(58,91,255,.12);
+    }
+
+    .ep-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      padding: 22px 26px;
+      border-bottom: 1px solid var(--card-border);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .ep-method {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .75rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      letter-spacing: .04em;
+      flex-shrink: 0;
+    }
+    .method-post { background: rgba(255,145,66,.15); color: var(--orange); border: 1px solid rgba(255,145,66,.3); }
+    .method-get  { background: rgba(34,217,138,.12); color: var(--green);  border: 1px solid rgba(34,217,138,.25); }
+
+    .ep-path {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .9rem;
+      color: var(--text);
+      flex: 1;
+    }
+
+    .ep-title-text {
+      margin-left: auto;
+      font-size: .82rem;
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+
+    .ep-chevron {
+      margin-left: 8px;
+      color: var(--text-dim);
+      transition: transform .3s;
+      flex-shrink: 0;
+    }
+    .ep-card.open .ep-chevron { transform: rotate(180deg); }
+
+    .ep-body {
+      display: none;
+      padding: 26px;
+    }
+    .ep-card.open .ep-body { display: block; }
+
+    .ep-desc {
+      color: var(--text-dim);
+      font-size: .9rem;
+      line-height: 1.65;
+      margin-bottom: 24px;
+    }
+
+    .params-title {
+      font-size: .8rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      margin-bottom: 12px;
+    }
+
+    .params-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 26px;
+      font-size: .86rem;
+    }
+    .params-table th {
+      text-align: left;
+      color: var(--text-dim);
+      font-weight: 600;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--card-border);
+      font-size: .78rem;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+    .params-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(66,99,255,.08);
+      vertical-align: top;
+    }
+    .params-table tr:last-child td { border-bottom: none; }
+    .param-name {
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--blue-bright);
+      font-size: .83rem;
+    }
+    .param-required {
+      background: rgba(255,82,112,.15);
+      color: var(--red);
+      font-size: .68rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid rgba(255,82,112,.25);
+    }
+    .param-optional {
+      background: rgba(122,138,181,.1);
+      color: var(--text-dim);
+      font-size: .68rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+
+    .code-block {
+      background: #080d1e;
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+    .code-block-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--card-border);
+      background: rgba(58,91,255,.06);
+    }
+    .code-lang {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .72rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: .1em;
+    }
+    .copy-btn {
+      font-size: .72rem;
+      color: var(--text-dim);
+      background: transparent;
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 3px 10px;
+      cursor: pointer;
+      font-family: 'Inter', sans-serif;
+      transition: color .2s, border-color .2s;
+    }
+    .copy-btn:hover { color: var(--blue-bright); border-color: var(--blue); }
+
+    pre {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: .82rem;
+      line-height: 1.7;
+      padding: 18px;
+      overflow-x: auto;
+      color: #c4d4ff;
+    }
+    .t-url    { color: #a5c8ff; }
+    .t-key    { color: #7dd3fc; }
+    .t-val    { color: #86efac; }
+    .t-str    { color: #fca5a5; }
+    .t-comment{ color: #4a5a8a; }
+
+    /* ── Chain diagram ────────────────────────────────── */
+    .chain {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 24px;
+      font-size: .82rem;
+    }
+    .chain-step {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--blue-dim);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .chain-step .step-n {
+      background: var(--blue);
+      color: #fff;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      font-size: .68rem;
+      font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .chain-arrow { color: var(--text-dim); font-size: 1rem; }
+
+    /* ── Rules ───────────────────────────────────────── */
+    .rules-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 16px;
+    }
+
+    .rule-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      padding: 22px;
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+      transition: border-color .2s;
+    }
+    .rule-card:hover { border-color: var(--blue); }
+
+    .rule-icon {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.2rem;
+      flex-shrink: 0;
+    }
+    .rule-icon.green  { background: rgba(34,217,138,.12); }
+    .rule-icon.blue   { background: var(--blue-dim); }
+    .rule-icon.orange { background: rgba(255,145,66,.12); }
+    .rule-icon.red    { background: rgba(255,82,112,.12); }
+
+    .rule-text h4 {
+      font-weight: 600;
+      font-size: .95rem;
+      margin-bottom: 6px;
+    }
+    .rule-text p {
+      font-size: .85rem;
+      color: var(--text-dim);
+      line-height: 1.55;
+    }
+
+    /* ── Download CTA ────────────────────────────────── */
+    .cta-band {
+      position: relative; z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto 80px;
+      padding: 0 clamp(20px, 5vw, 64px);
+    }
+
+    .cta-inner {
+      background: linear-gradient(135deg, #0f1f60 0%, #101c52 50%, #0a1340 100%);
+      border: 1px solid rgba(92, 124, 255, 0.3);
+      border-radius: 22px;
+      padding: clamp(32px, 5vw, 56px);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 28px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .cta-inner::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse 60% 80% at 80% 50%, rgba(58,91,255,.15), transparent);
+      pointer-events: none;
+    }
+
+    .cta-text h2 {
+      font-family: 'Syne', sans-serif;
+      font-size: clamp(1.4rem, 3vw, 2rem);
+      font-weight: 800;
+      margin-bottom: 10px;
+    }
+    .cta-text p { color: var(--text-dim); font-size: .92rem; max-width: 420px; line-height: 1.6; }
+
+    .cta-download {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+
+    .download-meta {
+      font-size: .75rem;
+      color: var(--text-dim);
+      display: flex; gap: 14px;
+    }
+    .download-meta span { display: flex; align-items: center; gap: 5px; }
+
+    /* ── Footer ──────────────────────────────────────── */
+    footer {
+      position: relative; z-index: 1;
+      border-top: 1px solid var(--card-border);
+      padding: 28px clamp(20px, 5vw, 64px);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      max-width: 100%;
+    }
+
+    footer p { font-size: .82rem; color: var(--text-dim); }
+    footer a { color: var(--blue-bright); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    /* ── Animations ──────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Responsive ──────────────────────────────────── */
+    @media (max-width: 600px) {
+      .nav-links { display: none; }
+      .chain { flex-direction: column; align-items: flex-start; }
+      .chain-arrow { transform: rotate(90deg); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Background -->
+  <div class="orb orb1"></div>
+  <div class="orb orb2"></div>
+  <div class="orb orb3"></div>
+
+  <!-- Navbar -->
+  <nav>
+    <a href="#" class="nav-logo">
+      <div class="logo-icon">⚡</div>
+      VidyaX API
+    </a>
+    <div class="nav-links">
+      <a href="#endpoints">Endpoints</a>
+      <a href="#rules">Rules</a>
+      <a href="https://github.com/Bhavishy-dev/Vidya-X-versions/releases/download/1.2.41/VidyaX-V1.2.41.apk">Download App</a>
+      <span class="nav-badge">v1 FREE</span>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <div class="hero">
+    <div class="hero-tag">
+      <span class="dot"></span>
+      Free & Open API
+    </div>
+    <h1>The <span>VidyaX</span><br/>Public API</h1>
+    <p class="hero-desc">
+      PW content ke liye ek free, open-source proxy API. Koi auth nahi, koi fees nahi —
+      seedha call karo aur apni app mein integrate karo.
+    </p>
+    <div class="hero-actions">
+      <a class="btn-primary" href="#endpoints">
+        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+        Explore Docs
+      </a>
+      <a class="btn-ghost" href="https://github.com/Bhavishy-dev/Vidya-X-versions/releases/download/1.2.41/VidyaX-V1.2.41.apk">
+        ↓ Download VidyaX App
+      </a>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats">
+    <div class="stat-chip"><span class="icon">🔓</span><strong>100% Free</strong> <span>No API key required</span></div>
+    <div class="stat-chip"><span class="icon">⚡</span><strong>Edge Deployed</strong> <span>Mumbai region (bom1)</span></div>
+    <div class="stat-chip"><span class="icon">🔗</span><strong>3 Endpoints</strong> <span>Live · Notes · Video</span></div>
+    <div class="stat-chip"><span class="icon">🛡️</span><strong>CORS Enabled</strong> <span>Call from anywhere</span></div>
+  </div>
+
+  <!-- Endpoints -->
+  <section id="endpoints">
+    <div class="section-label">Reference</div>
+    <h2 class="section-title">API Endpoints</h2>
+    <p class="section-sub">Teen endpoints hain — Live Schedule, Notes Attachment, aur Video DRM. Har ek ka example neeche hai.</p>
+
+    <div class="endpoints">
+
+      <!-- EP 1: Live -->
+      <div class="ep-card open" onclick="toggleCard(this)">
+        <div class="ep-header">
+          <span class="ep-method method-post">POST</span>
+          <span class="ep-path">/api/vx/pw/live</span>
+          <span class="ep-title-text">Batch Schedule</span>
+          <svg class="ep-chevron" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+        <div class="ep-body">
+          <p class="ep-desc">
+            Kisi bhi batch ki puri lecture schedule return karta hai — recorded videos, homework, notes, DPP — sab kuch ek hi call mein.
+          </p>
+
+          <div class="params-title">Request Body</div>
+          <table class="params-table">
+            <thead><tr><th>Parameter</th><th>Type</th><th>Status</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="param-name">batchId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>PW batch ka unique ID</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="params-title">Example Request</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">cURL</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre><span class="t-comment"># Batch ki lectures fetch karo</span>
+curl -X POST <span class="t-url">https://YOUR-DOMAIN.vercel.app/api/vx/pw/live</span> \
+  -H <span class="t-str">"Content-Type: application/json"</span> \
+  -d <span class="t-str">'{"batchId":"6779345c20fa0756e4a7fd08"}'</span></pre>
+          </div>
+
+          <div class="params-title">Example Response</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">JSON</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre>{
+  <span class="t-key">"data"</span>: [
+    {
+      <span class="t-key">"_id"</span>: <span class="t-str">"6a1bad071422..."</span>,
+      <span class="t-key">"topic"</span>: <span class="t-str">"Electrostatics : KPP 04 Discussion"</span>,
+      <span class="t-key">"lectureType"</span>: <span class="t-str">"RECORDED"</span>,
+      <span class="t-key">"videoDetails"</span>: { <span class="t-key">"duration"</span>: <span class="t-str">"01:19:01"</span> },
+      <span class="t-key">"homeworkIds"</span>: [ <span class="t-comment">/* notes attachments */</span> ]
+    }
+  ]
+}</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- EP 2: Notes -->
+      <div class="ep-card" onclick="toggleCard(this)">
+        <div class="ep-header">
+          <span class="ep-method method-get">GET</span>
+          <span class="ep-path">/api/vx/pw/notes-att</span>
+          <span class="ep-title-text">Notes Attachment URL</span>
+          <svg class="ep-chevron" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+        <div class="ep-body">
+          <p class="ep-desc">
+            Kisi bhi lecture ke notes/attachment ka direct download URL return karta hai. PDF open ya download karne ke liye use karo.
+          </p>
+
+          <div class="params-title">Query Parameters</div>
+          <table class="params-table">
+            <thead><tr><th>Parameter</th><th>Type</th><th>Status</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="param-name">BatchId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Batch ka ID</td>
+              </tr>
+              <tr>
+                <td><span class="param-name">SubjectId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Subject ka ID (live API response se milta hai)</td>
+              </tr>
+              <tr>
+                <td><span class="param-name">ContentId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Lecture/content ka <code>_id</code></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="params-title">Example Request</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">cURL</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre>curl <span class="t-url">"https://YOUR-DOMAIN.vercel.app/api/vx/pw/notes-att\
+?BatchId=6779345c20fa0756e4a7fd08\
+&SubjectId=688dd9660fb5f084935d611f\
+&ContentId=6a1bad071422f1290d94baea"</span></pre>
+          </div>
+
+          <div class="params-title">Example Response</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">JSON</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre>{
+  <span class="t-key">"success"</span>: <span class="t-val">true</span>,
+  <span class="t-key">"data"</span>: [
+    {
+      <span class="t-key">"topic"</span>: <span class="t-str">"Electrostatics KPP 04 Discussion Notes"</span>,
+      <span class="t-key">"url"</span>: <span class="t-str">"https://static.pw.live/5eb3.../notes.pdf"</span>
+    }
+  ]
+}</pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- EP 3: Video -->
+      <div class="ep-card" onclick="toggleCard(this)">
+        <div class="ep-header">
+          <span class="ep-method method-get">GET</span>
+          <span class="ep-path">/api/vx/pw/video</span>
+          <span class="ep-title-text">Video + DRM Key ✦ Main API</span>
+          <svg class="ep-chevron" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+        <div class="ep-body">
+          <p class="ep-desc">
+            Main API — teen upstream calls chain karke ek hi response mein video MPD URL aur DRM decryption key deta hai.
+            Sirf ek call karo, baaki ye sambhal lega.
+          </p>
+
+          <div class="params-title">Internal Chain (Automatic)</div>
+          <div class="chain">
+            <div class="chain-step"><span class="step-n">1</span>video-url-details</div>
+            <span class="chain-arrow">→</span>
+            <div class="chain-step"><span class="step-n">2</span>/kid (from mpdUrl)</div>
+            <span class="chain-arrow">→</span>
+            <div class="chain-step"><span class="step-n">3</span>/otp (from kid)</div>
+            <span class="chain-arrow">→</span>
+            <div class="chain-step" style="border-color:var(--blue);">✦ Combined Response</div>
+          </div>
+
+          <div class="params-title">Query Parameters</div>
+          <table class="params-table">
+            <thead><tr><th>Parameter</th><th>Type</th><th>Status</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><span class="param-name">batchId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Batch ka ID</td>
+              </tr>
+              <tr>
+                <td><span class="param-name">childId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Lecture ka <code>_id</code> (live API se milta hai)</td>
+              </tr>
+              <tr>
+                <td><span class="param-name">subjectId</span></td>
+                <td>string</td>
+                <td><span class="param-required">Required</span></td>
+                <td>Subject ka ID</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="params-title">Example Request</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">cURL</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre>curl <span class="t-url">"https://YOUR-DOMAIN.vercel.app/api/vx/pw/video\
+?batchId=6779345c20fa0756e4a7fd08\
+&childId=6a1bad071422f1290d94baea\
+&subjectId=688dd9660fb5f084935d611f"</span></pre>
+          </div>
+
+          <div class="params-title">Example Response</div>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span class="code-lang">JSON</span>
+              <button class="copy-btn" onclick="copyCode(this, event)">Copy</button>
+            </div>
+            <pre>{
+  <span class="t-key">"success"</span>: <span class="t-val">true</span>,
+  <span class="t-key">"video"</span>: {
+    <span class="t-key">"mpdUrl"</span>: <span class="t-str">"https://sec-prod-mediacdn.pw.live/.../master.mpd"</span>,
+    <span class="t-key">"source"</span>: <span class="t-str">"1"</span>
+  },
+  <span class="t-key">"drm"</span>: {
+    <span class="t-key">"kid"</span>: <span class="t-str">"13509f79c0bc2c9b8da1b1dd7e05168a"</span>,
+    <span class="t-key">"key"</span>: <span class="t-str">"ace261ac19a571f27c0420ca29493e4c"</span>
+  }
+}</pre>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Rules -->
+  <section id="rules">
+    <div class="section-label">Usage Policy</div>
+    <h2 class="section-title">Rules & Guidelines</h2>
+    <p class="section-sub">Is API ko use karne ke kuch simple rules hain. Please follow karo taaki ye sab ke liye free rahe.</p>
+
+    <div class="rules-grid">
+      <div class="rule-card">
+        <div class="rule-icon green">✅</div>
+        <div class="rule-text">
+          <h4>Free to Use</h4>
+          <p>Koi bhi developer ya student is API ko free mein use kar sakta hai. Koi API key, registration ya payment nahi chahiye.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-icon blue">🔗</div>
+        <div class="rule-text">
+          <h4>Credit Zaroor Dena</h4>
+          <p>Agar apni app ya project mein use karo toh VidyaX ka credit dena. Source link: github.com/Bhavishy-dev</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-icon orange">⚠️</div>
+        <div class="rule-text">
+          <h4>Rate Limiting</h4>
+          <p>Intentional spam ya DDoS attack mat karo. Fair use karo — personally ya apni app ke users ke liye.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-icon red">🚫</div>
+        <div class="rule-text">
+          <h4>Commercial Reselling Ban</h4>
+          <p>Is API ko resell mat karo ya paid service ke peeche chhupaao. Ye open raha hai, open rakhna hai.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-icon blue">📱</div>
+        <div class="rule-text">
+          <h4>VidyaX App Use Karo</h4>
+          <p>Best experience ke liye official VidyaX Android app download karo — sab features built-in hain.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-icon green">🔒</div>
+        <div class="rule-text">
+          <h4>No Auth Required</h4>
+          <p>CORS enabled hai — directly browser ya mobile app se call kar sakte ho. Koi token nahi chahiye.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Download CTA -->
+  <div class="cta-band">
+    <div class="cta-inner">
+      <div class="cta-text">
+        <h2>📱 VidyaX App Download Karo</h2>
+        <p>
+          Is API ko power karne wali original app — Lakshya NEET, JEE, aur sab PW batches ek jagah.
+          Free, fast, aur ad-free experience ke liye.
+        </p>
+      </div>
+      <div class="cta-download">
+        <a class="btn-primary" href="https://github.com/Bhavishy-dev/Vidya-X-versions/releases/download/1.2.41/VidyaX-V1.2.41.apk">
+          <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M12 15V3m0 12l-4-4m4 4l4-4M2 17l.621 2.485A2 2 0 004.561 21h14.878a2 2 0 001.94-1.515L22 17"/>
+          </svg>
+          Download APK v1.2.41
+        </a>
+        <div class="download-meta">
+          <span>🤖 Android</span>
+          <span>📦 Free</span>
+          <span>🔓 Open Source</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <footer>
+    <p>© 2025 <strong>VidyaX</strong> — Built with ❤️ for students</p>
+    <p>
+      <a href="https://github.com/Bhavishy-dev/Vidya-X-versions">GitHub</a> ·
+      <a href="#endpoints">Docs</a> ·
+      <a href="#rules">Rules</a>
+    </p>
+  </footer>
+
+  <script>
+    function toggleCard(card) {
+      card.classList.toggle('open');
+    }
+
+    function copyCode(btn, e) {
+      e.stopPropagation();
+      const pre = btn.closest('.code-block').querySelector('pre');
+      const text = pre.innerText;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Copied!';
+        btn.style.color = '#22d98a';
+        setTimeout(() => {
+          btn.textContent = 'Copy';
+          btn.style.color = '';
+        }, 2000);
+      });
+    }
+
+    // Scroll animate
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.style.animation = 'fadeUp .5s ease forwards';
+          observer.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.1 });
+
+    document.querySelectorAll('.ep-card, .rule-card, .stat-chip').forEach(el => {
+      el.style.opacity = '0';
+      observer.observe(el);
+    });
+  </script>
+</body>
+</html>
