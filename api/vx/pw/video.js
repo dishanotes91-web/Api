@@ -1,12 +1,17 @@
 // ─── /api/vx/pw/video ───────────────────────────────────────────────────────
 // GET ?batchId=...&childId=...&subjectId=...
 //
-// Ye 3 upstream APIs ko chain karta hai:
-//   1. video-url-details  → mpdUrl milta hai
-//   2. /kid               → kid milta hai mpdUrl se
-//   3. /otp               → decryption key milta hai kid se
+// Do types ke videos handle karta hai:
 //
-// Sab combine karke ek clean response deta hai
+//  source "1" → Recorded (DASH + DRM)
+//    Step 1: video-url-details → mpdUrl
+//    Step 2: /kid              → kid (from mpdUrl)
+//    Step 3: /otp              → decryption key (from kid)
+//
+//  source "2" → Live / HLS (CloudFront, no DRM)
+//    Step 1: video-url-details → m3u8Url
+//    Done!  → Seedha URL return karo, koi DRM nahi
+// ────────────────────────────────────────────────────────────────────────────
 
 const { BASE_URL, PW_HEADERS, setCors } = require("../../../lib/pw");
 
@@ -24,7 +29,7 @@ async function pwGet(path) {
   return response.json();
 }
 
-// ─── Main handler ─────────────────────────────────────────────────────────────
+// ─── Main handler ────────────────────────────────────────────────────────────
 module.exports = async function handler(req, res) {
   setCors(res);
 
@@ -55,7 +60,7 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    // ── Step 1: Video URL details ───────────────────────────────────────────
+    // ── Step 1: Video URL details (har type ke liye common) ──────────────────
     const videoDetails = await pwGet(
       `/api/pw/video-url-details?batchId=${batchId}&childId=${childId}&subjectId=${subjectId}`
     );
@@ -69,11 +74,27 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const mpdUrl = videoDetails.data[0].url;
+    const videoUrl = videoDetails.data[0].url;
+    const source   = videoDetails.source ?? null;
 
-    // ── Step 2: KID fetch ───────────────────────────────────────────────────
+    // ── Source "2" → Live / HLS → Seedha return karo ────────────────────────
+    // CloudFront signed HLS URL — koi DRM nahi, player directly play kar sakta hai
+    if (source === "2" || videoUrl.includes(".m3u8")) {
+      return res.status(200).json({
+        success: true,
+        type: "live",          // player ko pata chale
+        source,
+        video: {
+          hlsUrl: videoUrl,    // m3u8 URL — player mein directly use karo
+          drm:    false,
+        },
+      });
+    }
+
+    // ── Source "1" → Recorded DASH → KID + KEY fetch karo ───────────────────
+    // ── Step 2: KID ─────────────────────────────────────────────────────────
     const kidData = await pwGet(
-      `/api/pw/kid?mpdUrl=${encodeURIComponent(mpdUrl)}`
+      `/api/pw/kid?mpdUrl=${encodeURIComponent(videoUrl)}`
     );
 
     if (!kidData.success || !kidData.kid) {
@@ -85,10 +106,8 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const kid = kidData.kid;
-
-    // ── Step 3: OTP/Decryption key fetch ────────────────────────────────────
-    const otpData = await pwGet(`/api/pw/otp?kid=${kid}`);
+    // ── Step 3: OTP / Decryption key ────────────────────────────────────────
+    const otpData = await pwGet(`/api/pw/otp?kid=${kidData.kid}`);
 
     if (!otpData.success) {
       return res.status(502).json({
@@ -99,18 +118,21 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // ── Combined response ────────────────────────────────────────────────────
+    // ── Recorded response ────────────────────────────────────────────────────
     return res.status(200).json({
       success: true,
+      type: "recorded",        // player ko pata chale
+      source,
       video: {
-        mpdUrl,
-        source: videoDetails.source ?? null,
+        mpdUrl: videoUrl,
+        drm:    true,
       },
       drm: {
         kid: otpData.keyid,
         key: otpData.key,
       },
     });
+
   } catch (err) {
     return res.status(500).json({
       success: false,
