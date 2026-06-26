@@ -8,7 +8,7 @@ const crypto = require("crypto");
 const { setCors } = require("../../../lib/pw");
 
 // ─── Constant initData — replace with your actual secret ────────────────────
-const INIT_DATA = "query_id=AAFAKE_RANDOM_QUERY_ID_9x8Y7z6W5v4U3t2S1r0Q9p8O7n6M5l4K3j2H1&user=%7B%22id%22%3A9999999999%2C%22first_name%22%3A%22Fake%20User%22%2C%22last_name%22%3A%22Testing%22%2C%22username%22%3A%22fake_testing_user_12345%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%2F%2Ft.me%2Fi%2Fuserpic%2F320%2Ffake_photo.svg%22%7D&auth_date=1782479999&signature=FAKE_SIGNATURE_1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ&hash=FAKE_HASH_0987654321abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const INIT_DATA = "query_id=AAFLWuV_AwAAAEta5X_3qb_2&user=%7B%22id%22%3A8588188235%2C%22first_name%22%3A%22Zyrox%20Official%22%2C%22last_name%22%3A%22%22%2C%22username%22%3A%22Official_zyrox%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2FpQ059bLbhG3leut6tQI7cDC5-9zSRI-4Jytk8yFL1BiL3B48veJOVfXTI0aYsW5E.svg%22%7D&auth_date=1782475421&signature=tISDYdxuAYpJY1PnXn2faQrRPrMvGTbIOlbFEW0f8JbCgfu0QOuNXMvLbZKtX8qBFyRMMxH_XEae2dLWu00PCg&hash=fcc32d42fdf01da280c3f16add7d7e25a92bf36f09440b67257423dbfa9b74bd";
 // ────────────────────────────────────────────────────────────────────────────
 
 module.exports = async function handler(req, res) {
