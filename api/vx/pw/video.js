@@ -63,6 +63,13 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    console.log("UPSTREAM URL:", upstreamUrl);
+    console.log("STATUS:", response.status);
+    console.log("HEADERS:", Object.fromEntries(response.headers));
+
+    const txt = await response.text();
+    console.log("BODY:", txt);
+
     const jsonRes = await response.json();
     const encryptedText = jsonRes.encrypted;
 
