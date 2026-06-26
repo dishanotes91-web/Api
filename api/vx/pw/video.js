@@ -7,6 +7,10 @@
 const crypto = require("crypto");
 const { setCors } = require("../../../lib/pw");
 
+// ─── Constant initData — replace with your actual secret ────────────────────
+const INIT_DATA = "query_id=AAFAKE_RANDOM_QUERY_ID_9x8Y7z6W5v4U3t2S1r0Q9p8O7n6M5l4K3j2H1&user=%7B%22id%22%3A9999999999%2C%22first_name%22%3A%22Fake%20User%22%2C%22last_name%22%3A%22Testing%22%2C%22username%22%3A%22fake_testing_user_12345%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%2F%2Ft.me%2Fi%2Fuserpic%2F320%2Ffake_photo.svg%22%7D&auth_date=1782479999&signature=FAKE_SIGNATURE_1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ&hash=FAKE_HASH_0987654321abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+// ────────────────────────────────────────────────────────────────────────────
+
 module.exports = async function handler(req, res) {
   setCors(res);
 
@@ -40,7 +44,7 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const upstreamUrl = `https://api-lite.studyratna.org/V1/web/pw/playback-manifest/${childId}/${batchId}/${subjectId}`;
+    const upstreamUrl = `https://api-lite.studyratna.org/v1/pw/playback-manifest/${childId}/${batchId}/${subjectId}`;
 
     const response = await fetch(upstreamUrl, {
       method: "GET",
@@ -48,13 +52,14 @@ module.exports = async function handler(req, res) {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
         Accept: "application/json",
+        "x-init-data": INIT_DATA,
       },
     });
 
     if (!response.ok) {
       return res.status(response.status).json({
         success: false,
-        error: `StudyRatna API failed with status ${response.status}`,
+        error: `VidyaX API failed with status ${response.status}`,
       });
     }
 
@@ -64,7 +69,7 @@ module.exports = async function handler(req, res) {
     if (!encryptedText) {
       return res.status(502).json({
         success: false,
-        error: "StudyRatna API response structure is invalid (missing encrypted field)",
+        error: "VidyaX API response structure is invalid (missing encrypted field)",
         upstream: jsonRes,
       });
     }
@@ -80,8 +85,13 @@ module.exports = async function handler(req, res) {
       const iv = Buffer.from(ivHex, "hex");
       const ciphertext = Buffer.from(cipherHex, "hex");
 
-      const secret = "df7243b0dbaf5cc0ae97c7ae26415a4735c79b60879bc1da2588a76239488aa6";
-      const key = crypto.createHash("sha256").update(secret).digest();
+      const key = crypto
+        .createHash("sha256")
+        .update(
+          "939567f60cc4728ee81fc28fae7458af" +
+          INIT_DATA.substring(0, 50)
+        )
+        .digest();
 
       const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
       let decrypted = decipher.update(ciphertext);
@@ -111,7 +121,7 @@ module.exports = async function handler(req, res) {
     if (!decryptedData.success || !decryptedData.data) {
       return res.status(502).json({
         success: false,
-        error: "StudyRatna API returned unsuccessful response inside decrypted payload",
+        error: "VidyaX API returned unsuccessful response inside decrypted payload",
         upstream: decryptedData,
       });
     }
@@ -165,4 +175,3 @@ module.exports = async function handler(req, res) {
     });
   }
 };
-
