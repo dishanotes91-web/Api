@@ -157,10 +157,16 @@ module.exports = async function handler(req, res) {
         }
       });
     } else {
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const uuidMatch = fullUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+      const extractedVideoKey = uuidMatch ? uuidMatch[0] : "";
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(fullUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
+
       return res.status(200).json({
         success: true,
         video: {
-          hlsUrl: fullUrl,
+          hlsUrl: proxyHlsUrl,
           drm: false,
           source: "2"
         }
