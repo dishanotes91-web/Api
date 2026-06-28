@@ -57,7 +57,7 @@ module.exports = async function handler(req, res) {
     if (!response.ok) {
       return res.status(response.status).json({
         success: false,
-        error: `StudyRatna API failed with status ${response.status}`,
+        error: `VidyaX API failed with status ${response.status}`,
       });
     }
 
@@ -67,7 +67,7 @@ module.exports = async function handler(req, res) {
     if (!encryptedText) {
       return res.status(502).json({
         success: false,
-        error: "StudyRatna API response structure is invalid (missing encrypted field)",
+        error: "VidyaX API response structure is invalid (missing encrypted field)",
         upstream: jsonRes,
       });
     }
@@ -119,7 +119,7 @@ module.exports = async function handler(req, res) {
     if (!decryptedData.success || !decryptedData.data) {
       return res.status(502).json({
         success: false,
-        error: "StudyRatna API returned unsuccessful response inside decrypted payload",
+        error: "VidyaX API returned unsuccessful response inside decrypted payload",
         upstream: decryptedData,
       });
     }
