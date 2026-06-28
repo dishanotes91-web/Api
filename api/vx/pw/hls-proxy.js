@@ -1,5 +1,8 @@
 const { setCors } = require("../../../lib/pw");
 
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cmgvyvxfmyhrsgtnsyxf.supabase.co";
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "sb_secret_v5SMn2d9L5_x8u9UJ1dQAA_dGHASCj8";
+
 module.exports = async function handler(req, res) {
   setCors(res);
   if (req.method === "OPTIONS") return res.status(200).end();
@@ -56,32 +59,184 @@ module.exports = async function handler(req, res) {
           rewrittenLines.push(proxyUrl);
         }
       }
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      return res.status(200).send(rewrittenLines.join("\n"));
     } else {
-      // MEDIA PLAYLIST: Replace key URI with our proxy + resolve absolute TS paths
+      // MEDIA PLAYLIST: Check if it's a live playlist (no #EXT-X-ENDLIST)
+      const isLive = !playlistText.includes("#EXT-X-ENDLIST");
+
       const host = req.headers.host || "vxproxy.vercel.app";
       const proto = req.headers["x-forwarded-proto"] || "https";
 
+      if (!isLive) {
+        // VOD playlist: just do the standard line-by-line rewrite as before
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (line.startsWith("#EXT-X-KEY") && videoKey) {
+            const keyProxyUrl = `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`;
+            const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
+            const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
+            const rewrittenKeyLine = `#EXT-X-KEY:METHOD=AES-128,URI="${keyProxyUrl}"${ivPart}`;
+            rewrittenLines.push(rewrittenKeyLine);
+          } else if (line.startsWith("#") || line.trim() === "") {
+            rewrittenLines.push(line);
+          } else {
+            const resolvedUrl = new URL(line, baseDirUrl).toString();
+            const resolvedWithParams = appendQueryParams(resolvedUrl);
+            rewrittenLines.push(resolvedWithParams);
+          }
+        }
+        res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+        return res.status(200).send(rewrittenLines.join("\n"));
+      }
+
+      // LIVE PLAYLIST with DVR: Parse, fetch cached segments, merge, and save
+      const cacheKey = url.split("?")[0];
+
+      if (!global.dvrCache) {
+        global.dvrCache = {};
+      }
+
+      let cached = global.dvrCache[cacheKey];
+
+      // Step 1: Read cached DVR state from DB if not in memory
+      if (!cached) {
+        try {
+          const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=eq.${encodeURIComponent(cacheKey)}`, {
+            headers: {
+              "apikey": SUPABASE_KEY,
+              "Authorization": `Bearer ${SUPABASE_KEY}`
+            }
+          });
+          if (dbRes.ok) {
+            const data = await dbRes.json();
+            if (data && data.length > 0) {
+              cached = JSON.parse(data[0].message);
+              global.dvrCache[cacheKey] = cached;
+            }
+          }
+        } catch (err) {
+          console.error("Failed to fetch DVR cache:", err.message);
+        }
+      }
+
+      // Step 2: Parse current manifest
+      const currentSegments = [];
+      const currentHeaderLines = [];
+      let currentInfo = null;
+
       for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (line.startsWith("#EXT-X-KEY") && videoKey) {
-          // Replace original key URI with our hls-key proxy endpoint
+        const line = lines[i].trim();
+        if (line === "") continue;
+
+        if (line.startsWith("#EXT-X-MEDIA-SEQUENCE")) {
+          // Ignore, we will override sequence to 0
+          continue;
+        }
+
+        if (line.startsWith("#EXTINF")) {
+          currentInfo = line;
+        } else if (line.startsWith("#EXT-X-KEY") && videoKey) {
           const keyProxyUrl = `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`;
           const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
           const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
           const rewrittenKeyLine = `#EXT-X-KEY:METHOD=AES-128,URI="${keyProxyUrl}"${ivPart}`;
-          rewrittenLines.push(rewrittenKeyLine);
-        } else if (line.startsWith("#") || line.trim() === "") {
-          rewrittenLines.push(line);
+          currentHeaderLines.push(rewrittenKeyLine);
+        } else if (line.startsWith("#")) {
+          if (line.startsWith("#EXTM3U") || 
+              line.startsWith("#EXT-X-VERSION") || 
+              line.startsWith("#EXT-X-TARGETDURATION") ||
+              line.startsWith("#EXT-X-ALLOW-CACHE")) {
+            currentHeaderLines.push(line);
+          }
         } else {
-          const resolvedUrl = new URL(line, baseDirUrl).toString();
-          const resolvedWithParams = appendQueryParams(resolvedUrl);
-          rewrittenLines.push(resolvedWithParams);
+          if (currentInfo) {
+            const resolvedUrl = new URL(line, baseDirUrl).toString();
+            const resolvedWithParams = appendQueryParams(resolvedUrl);
+            currentSegments.push({
+              info: currentInfo,
+              url: resolvedWithParams
+            });
+            currentInfo = null;
+          }
         }
       }
-    }
 
-    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-    return res.status(200).send(rewrittenLines.join("\n"));
+      // Step 3: Merge with cached segments
+      let mergedSegments = [];
+      if (!cached) {
+        mergedSegments = currentSegments;
+      } else {
+        mergedSegments = cached.segments || [];
+        const cachedUrls = new Set(mergedSegments.map(s => s.url.split("?")[0]));
+
+        for (const seg of currentSegments) {
+          const segStableUrl = seg.url.split("?")[0];
+          if (cachedUrls.has(segStableUrl)) {
+            // Already in cache, but update query parameters to refresh signatures/tokens
+            const idx = mergedSegments.findIndex(s => s.url.split("?")[0] === segStableUrl);
+            if (idx !== -1) {
+              mergedSegments[idx].url = seg.url;
+            }
+          } else {
+            // New segment! Add it
+            mergedSegments.push(seg);
+            cachedUrls.add(segStableUrl);
+          }
+        }
+      }
+
+      const dvrState = {
+        headerLines: currentHeaderLines.length > 0 ? currentHeaderLines : (cached ? cached.headerLines : []),
+        segments: mergedSegments
+      };
+
+      // Save to memory cache
+      global.dvrCache[cacheKey] = dvrState;
+
+      // Step 4: Save updated state to Supabase asynchronously (non-blocking)
+      fetch(`${SUPABASE_URL}/rest/v1/maintenance?on_conflict=section`, {
+        method: "POST",
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": `Bearer ${SUPABASE_KEY}`,
+          "Content-Type": "application/json",
+          "Prefer": "resolution=merge-duplicates"
+        },
+        body: JSON.stringify({
+          section: cacheKey,
+          message: JSON.stringify(dvrState),
+          enabled: false
+        })
+      }).catch(err => {
+        console.error("Failed to save DVR state:", err.message);
+      });
+
+      // Step 5: Construct and return the custom growing manifest
+      const outputLines = [];
+      outputLines.push("#EXTM3U");
+
+      let versionAdded = false;
+      let targetDurationAdded = false;
+      const headersToUse = currentHeaderLines.length > 0 ? currentHeaderLines : (cached ? cached.headerLines : []);
+
+      for (const h of headersToUse) {
+        if (h.startsWith("#EXT-X-VERSION")) versionAdded = true;
+        if (h.startsWith("#EXT-X-TARGETDURATION")) targetDurationAdded = true;
+        outputLines.push(h);
+      }
+
+      if (!versionAdded) outputLines.push("#EXT-X-VERSION:3");
+      outputLines.push("#EXT-X-MEDIA-SEQUENCE:0");
+
+      for (const seg of mergedSegments) {
+        outputLines.push(seg.info);
+        outputLines.push(seg.url);
+      }
+
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      return res.status(200).send(outputLines.join("\n"));
+    }
 
   } catch (error) {
     return res.status(500).send(`Proxy Error: ${error.message}`);
