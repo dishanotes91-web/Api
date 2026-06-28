@@ -97,6 +97,28 @@ module.exports = async function handler(req, res) {
         global.dvrCache = {};
       }
 
+      const now = Date.now();
+      const CLEANUP_LIMIT_MS = 2.5 * 60 * 60 * 1000; // 2.5 hours
+
+      // Clean up expired items from memory cache
+      for (const k in global.dvrCache) {
+        if (global.dvrCache[k].lastUpdated && (now - global.dvrCache[k].lastUpdated > CLEANUP_LIMIT_MS)) {
+          delete global.dvrCache[k];
+        }
+      }
+
+      // Clean up expired items from DB asynchronously
+      const expireTime = new Date(now - CLEANUP_LIMIT_MS).toISOString();
+      fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=like.https%3A%2F%2F*&updatedAt=lt.${encodeURIComponent(expireTime)}`, {
+        method: "DELETE",
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": `Bearer ${SUPABASE_KEY}`
+        }
+      }).catch(err => {
+        console.error("Failed to run DB DVR cleanup:", err.message);
+      });
+
       let cached = global.dvrCache[cacheKey];
 
       // Step 1: Read cached DVR state from DB if not in memory
@@ -188,7 +210,8 @@ module.exports = async function handler(req, res) {
 
       const dvrState = {
         headerLines: currentHeaderLines.length > 0 ? currentHeaderLines : (cached ? cached.headerLines : []),
-        segments: mergedSegments
+        segments: mergedSegments,
+        lastUpdated: now
       };
 
       // Save to memory cache
