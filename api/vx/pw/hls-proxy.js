@@ -1,7 +1,7 @@
 const { setCors } = require("../../../lib/pw");
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://cmgvyvxfmyhrsgtnsyxf.supabase.co";
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "sb_secret_v5SMn2d9L5_x8u9UJ1dQAA_dGHASCj8";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 module.exports = async function handler(req, res) {
   setCors(res);
@@ -107,22 +107,26 @@ module.exports = async function handler(req, res) {
         }
       }
 
+      const hasDbCredentials = SUPABASE_URL && SUPABASE_KEY;
+
       // Clean up expired items from DB asynchronously
-      const expireTime = new Date(now - CLEANUP_LIMIT_MS).toISOString();
-      fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=like.https%3A%2F%2F*&updatedAt=lt.${encodeURIComponent(expireTime)}`, {
-        method: "DELETE",
-        headers: {
-          "apikey": SUPABASE_KEY,
-          "Authorization": `Bearer ${SUPABASE_KEY}`
-        }
-      }).catch(err => {
-        console.error("Failed to run DB DVR cleanup:", err.message);
-      });
+      if (hasDbCredentials) {
+        const expireTime = new Date(now - CLEANUP_LIMIT_MS).toISOString();
+        fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=like.https%3A%2F%2F*&updatedAt=lt.${encodeURIComponent(expireTime)}`, {
+          method: "DELETE",
+          headers: {
+            "apikey": SUPABASE_KEY,
+            "Authorization": `Bearer ${SUPABASE_KEY}`
+          }
+        }).catch(err => {
+          console.error("Failed to run DB DVR cleanup:", err.message);
+        });
+      }
 
       let cached = global.dvrCache[cacheKey];
 
       // Step 1: Read cached DVR state from DB if not in memory
-      if (!cached) {
+      if (!cached && hasDbCredentials) {
         try {
           const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=eq.${encodeURIComponent(cacheKey)}`, {
             headers: {
@@ -218,22 +222,24 @@ module.exports = async function handler(req, res) {
       global.dvrCache[cacheKey] = dvrState;
 
       // Step 4: Save updated state to Supabase asynchronously (non-blocking)
-      fetch(`${SUPABASE_URL}/rest/v1/maintenance?on_conflict=section`, {
-        method: "POST",
-        headers: {
-          "apikey": SUPABASE_KEY,
-          "Authorization": `Bearer ${SUPABASE_KEY}`,
-          "Content-Type": "application/json",
-          "Prefer": "resolution=merge-duplicates"
-        },
-        body: JSON.stringify({
-          section: cacheKey,
-          message: JSON.stringify(dvrState),
-          enabled: false
-        })
-      }).catch(err => {
-        console.error("Failed to save DVR state:", err.message);
-      });
+      if (hasDbCredentials) {
+        fetch(`${SUPABASE_URL}/rest/v1/maintenance?on_conflict=section`, {
+          method: "POST",
+          headers: {
+            "apikey": SUPABASE_KEY,
+            "Authorization": `Bearer ${SUPABASE_KEY}`,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates"
+          },
+          body: JSON.stringify({
+            section: cacheKey,
+            message: JSON.stringify(dvrState),
+            enabled: false
+          })
+        }).catch(err => {
+          console.error("Failed to save DVR state:", err.message);
+        });
+      }
 
       // Step 5: Construct and return the custom growing manifest
       const outputLines = [];
