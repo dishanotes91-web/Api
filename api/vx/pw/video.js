@@ -34,6 +34,11 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
         success: false,
         error: `Both primary and fallback API failed. Fallback status: ${fallbackRes.status}`,
         source: "fallback_failed",
+        debug: {
+          fallbackUrl,
+          batchId,
+          childId,
+        },
       });
     }
 
