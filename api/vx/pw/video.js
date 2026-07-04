@@ -110,7 +110,8 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
       const hlsUrl = cachedData.mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
       const host = req.headers.host || "vxproxy.vercel.app";
       const proto = req.headers["x-forwarded-proto"] || "https";
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=`;
+      const base64Url = Buffer.from(hlsUrl).toString("base64");
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
       return res.status(200).json({
         success: true,
@@ -175,7 +176,8 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
     const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
     const host = req.headers.host || "vxproxy.vercel.app";
     const proto = req.headers["x-forwarded-proto"] || "https";
-    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=`;
+    const base64Url = Buffer.from(hlsUrl).toString("base64");
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
     return res.status(200).json({
       success: true,
