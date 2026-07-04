@@ -64,44 +64,30 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
       });
     }
 
-    // ── Map pimaxer DRM format → our proxy format ──────────────────────────
-    // pimaxer sends drmDetails.data as "kid:key" string
-    // We convert to { kid, key } to match our primary response shape
-    if (drmDetails && drmDetails.drmType === "Clearkey" && drmDetails.data) {
-      const drmParts = drmDetails.data.split(":");
-      const kid = drmParts[0] || "";
-      const key = drmParts[1] || "";
+    // ── Always use HLS (m3u8) through our hls-proxy — no DRM needed ──────────
+    // Why: App sends deltastudy.site Referer/Origin for all videos (hardcoded).
+    // Pimaxer rejects those headers → playback fails even with correct DRM keys.
+    // Fix: Route through our hls-proxy which fetches server-side with correct headers.
+    // App sees source:"2" (HLS, no DRM) — no app update required!
 
-      return res.status(200).json({
-        success: true,
-        video: {
-          mpdUrl: mpdUrl,
-          drm: true,
-          source: "1", // same source tag as primary DRM path — no app-side change needed
-        },
-        drm: {
-          kid: kid,
-          key: key,
-        },
-        _fallback: true, // debug flag — invisible to app logic, useful for logs
-      });
-    }
+    // Build HLS URL: replace .mpd → .m3u8, or use as-is if already m3u8
+    const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
 
-    // ── Non-DRM MPD from fallback (HLS) ──────────────────────────────────────
     const host = req.headers.host || "vxproxy.vercel.app";
     const proto = req.headers["x-forwarded-proto"] || "https";
-    const uuidMatch = mpdUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const uuidMatch = hlsUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     const extractedVideoKey = uuidMatch ? uuidMatch[0] : "";
-    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(mpdUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
 
     return res.status(200).json({
       success: true,
       video: {
         hlsUrl: proxyHlsUrl,
         drm: false,
-        source: "2", // same source tag as primary HLS path
+        source: "2",  // HLS path — app already handles this, no update needed
       },
       _fallback: true,
+      _fallbackSource: "pimaxer_hls",
     });
   } catch (fallbackErr) {
     return res.status(500).json({
