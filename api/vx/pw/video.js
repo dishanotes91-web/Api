@@ -34,11 +34,6 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
         success: false,
         error: `Both primary and fallback API failed. Fallback status: ${fallbackRes.status}`,
         source: "fallback_failed",
-        debug: {
-          fallbackUrl,
-          batchId,
-          childId,
-        },
       });
     }
 
@@ -79,8 +74,7 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
         drm: false,
         source: "2",
       },
-      _fallback: true,
-      _fallbackSource: "pimaxer_direct_hls",
+
     });
   } catch (fallbackErr) {
     return res.status(500).json({
