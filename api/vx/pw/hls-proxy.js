@@ -195,7 +195,6 @@ module.exports = async function handler(req, res) {
           } else {
             currentHeaderLines.push(line);
           }
-        }
         } else if (line.startsWith("#")) {
           if (line.startsWith("#EXTM3U") || 
               line.startsWith("#EXT-X-VERSION") || 
