@@ -12,8 +12,17 @@ module.exports = async function handler(req, res) {
     return res.status(400).send("Missing url parameter");
   }
 
+  let decodedUrl = url;
+  if (!decodedUrl.startsWith("http://") && !decodedUrl.startsWith("https://")) {
+    try {
+      decodedUrl = Buffer.from(url, "base64").toString("utf-8");
+    } catch (err) {
+      return res.status(400).send("Invalid encoded url parameter");
+    }
+  }
+
   try {
-    const response = await fetch(url, {
+    const response = await fetch(decodedUrl, {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -25,12 +34,24 @@ module.exports = async function handler(req, res) {
       return res.status(response.status).send(`Failed to fetch upstream playlist: ${response.status}`);
     }
 
+    const contentType = response.headers.get("content-type") || "";
+    const isPlaylist = contentType.includes("mpegurl") || contentType.includes("x-mpegurl") || contentType.includes("text") || decodedUrl.includes(".m3u8");
+
+    if (!isPlaylist) {
+      // Serve raw binary content (e.g. .ts segment)
+      const buffer = await response.arrayBuffer();
+      res.setHeader("Content-Type", contentType || "video/MP2T");
+      res.setHeader("Content-Length", buffer.byteLength);
+      res.setHeader("Cache-Control", "public, max-age=31536000, s-maxage=31536000, immutable");
+      return res.status(200).send(Buffer.from(buffer));
+    }
+
     const playlistText = await response.text();
     const lines = playlistText.split(/\r?\n/);
     const rewrittenLines = [];
 
-    const urlObj = new URL(url);
-    const baseDirUrl = url.substring(0, url.lastIndexOf("/") + 1);
+    const urlObj = new URL(decodedUrl);
+    const baseDirUrl = decodedUrl.substring(0, decodedUrl.lastIndexOf("/") + 1);
 
     function appendQueryParams(targetUrl) {
       const targetObj = new URL(targetUrl);
@@ -62,7 +83,8 @@ module.exports = async function handler(req, res) {
           
           const host = req.headers.host || "vxproxy.vercel.app";
           const proto = req.headers["x-forwarded-proto"] || "https";
-          const proxyUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(resolvedWithParams)}&videoKey=${encodeURIComponent(videoKey || "")}`;
+          const base64SubUrl = Buffer.from(resolvedWithParams).toString("base64");
+          const proxyUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64SubUrl)}&videoKey=${encodeURIComponent(videoKey || "")}`;
           rewrittenLines.push(proxyUrl);
         }
       }
@@ -85,7 +107,7 @@ module.exports = async function handler(req, res) {
               const absoluteKeyUrl = new URL(uriMatch[1], baseDirUrl).toString();
               const keyProxyUrl = videoKey
                 ? `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`
-                : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(absoluteKeyUrl)}`;
+                : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(Buffer.from(absoluteKeyUrl).toString("base64"))}`;
               const methodMatch = line.match(/METHOD=([^,]+)/);
               const methodPart = methodMatch ? `METHOD=${methodMatch[1]}` : "METHOD=AES-128";
               const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
@@ -100,7 +122,9 @@ module.exports = async function handler(req, res) {
           } else {
             const resolvedUrl = new URL(line, baseDirUrl).toString();
             const resolvedWithParams = appendQueryParams(resolvedUrl);
-            rewrittenLines.push(resolvedWithParams);
+            const base64SegUrl = Buffer.from(resolvedWithParams).toString("base64");
+            const proxySegUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64SegUrl)}&videoKey=${encodeURIComponent(videoKey || "")}`;
+            rewrittenLines.push(proxySegUrl);
           }
         }
         res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
@@ -108,7 +132,7 @@ module.exports = async function handler(req, res) {
       }
 
       // LIVE PLAYLIST with DVR: Parse, fetch cached segments, merge, and save
-      const cacheKey = url.split("?")[0];
+      const cacheKey = decodedUrl.split("?")[0];
 
       if (!global.dvrCache) {
         global.dvrCache = {};
@@ -185,7 +209,7 @@ module.exports = async function handler(req, res) {
             const absoluteKeyUrl = new URL(uriMatch[1], baseDirUrl).toString();
             const keyProxyUrl = videoKey
               ? `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`
-              : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(absoluteKeyUrl)}`;
+              : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(Buffer.from(absoluteKeyUrl).toString("base64"))}`;
             const methodMatch = line.match(/METHOD=([^,]+)/);
             const methodPart = methodMatch ? `METHOD=${methodMatch[1]}` : "METHOD=AES-128";
             const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
@@ -287,7 +311,9 @@ module.exports = async function handler(req, res) {
 
       for (const seg of mergedSegments) {
         outputLines.push(seg.info);
-        outputLines.push(seg.url);
+        const base64SegUrl = Buffer.from(seg.url).toString("base64");
+        const proxySegUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64SegUrl)}&videoKey=${encodeURIComponent(videoKey || "")}`;
+        outputLines.push(proxySegUrl);
       }
 
       res.setHeader("Content-Type", "application/vnd.apple.mpegurl");

@@ -19,8 +19,16 @@ module.exports = async function handler(req, res) {
 
   // Pimaxer / Generic HLS Key Proxying (GET with Referer/Origin headers)
   if (keyUrl) {
+    let targetKeyUrl = keyUrl;
+    if (targetKeyUrl && !targetKeyUrl.startsWith("http://") && !targetKeyUrl.startsWith("https://")) {
+      try {
+        targetKeyUrl = Buffer.from(targetKeyUrl, "base64").toString("utf-8");
+      } catch (e) {
+        return res.status(400).json({ success: false, error: "Invalid encoded keyUrl" });
+      }
+    }
     try {
-      const keyRes = await fetch(keyUrl, {
+      const keyRes = await fetch(targetKeyUrl, {
         method: "GET",
         headers: {
           "User-Agent":
