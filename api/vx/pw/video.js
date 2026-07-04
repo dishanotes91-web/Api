@@ -67,14 +67,17 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
     // Build HLS URL: replace .mpd → .m3u8
     const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
 
+    const host = req.headers.host || "vxproxy.vercel.app";
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=`;
+
     return res.status(200).json({
       success: true,
       video: {
-        hlsUrl: hlsUrl,
+        hlsUrl: proxyHlsUrl,
         drm: false,
         source: "2",
       },
-
     });
   } catch (fallbackErr) {
     return res.status(500).json({
