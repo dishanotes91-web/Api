@@ -197,6 +197,99 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
   }
 }
 
+// ─── FALLBACK 1: Direct Penpencil API (requires user token) ──────────────────
+async function tryPenpencilFallback(batchId, childId, authHeader, req) {
+  const configs = [
+    {
+      name: "BATCHES (DASH)",
+      url: `https://api.penpencil.co/v1/videos/video-url-details?type=BATCHES&videoContainerType=DASH&reqType=query&childId=${encodeURIComponent(childId)}&parentId=${encodeURIComponent(batchId)}&clientVersion=200`,
+    },
+    {
+      name: "OTT (DASH)",
+      url: `https://api.penpencil.co/v1/videos/video-url-details?type=OTT&videoContainerType=DASH&reqType=query&childId=${encodeURIComponent(childId)}&clientVersion=201`,
+    }
+  ];
+
+  const headers = {
+    "accept": "*/*",
+    "accept-language": "en-GB,en-US;q=0.9,en;q=0.8",
+    "authorization": authHeader,
+    "client-id": "5eb393ee95fab7468a79d189",
+    "client-type": "WEB",
+    "client-version": "4.6.5",
+    "x-sdk-version": "0.0.20",
+    "origin": "https://www.pw.live",
+    "referer": "https://www.pw.live/",
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "audiocodeccapability": '{"AAC-LC":{"isSupported":true,"Profile":[{"container":"audio/mp4","supported":true},{"container":"audio/webm","supported":false},{"container":"audio/ogg","supported":false}]},"HE-AAC v1":{"isSupported":true,"Profile":[{"container":"audio/mp4","supported":true},{"container":"audio/webm","supported":false},{"container":"audio/ogg","supported":false}]},"HE-AAC v2":{"isSupported":true,"Profile":[{"container":"audio/mp4","supported":true},{"container":"audio/webm","supported":false},{"container":"audio/ogg","supported":false}]}}',
+    "devicememory": "8192",
+    "devicestreamingtechnology": '{"dash":{"isSupported":true,"formats":["mp4","m4a"],"codecs":["avc1","aac"]},"hls":{"isSupported":false,"formats":[],"codecs":[]}}',
+    "devicetype": "desktop",
+    "drmcapability": '{"aesSupport":"yes","fairPlayDrmSupport":"no","playreadyDrmSupport":"no","widevineDRMSupport":"yes"}',
+    "frameratecapability": '{"videoQuality":"720p (HD)"}',
+    "networktype": "4g",
+    "screenresolution": "1280 x 720",
+    "videocodeccapability": '{"Hevc":{"isSupported":"true","Profile":[{"name":"Main"},{"name":"Main 10"},{"name":"Main 12"},{"name":"Main 4:2:2 10"},{"name":"Main 4:2:2 12"},{"name":"Main 4:4:4"},{"name":"Main 4:4:4 10"},{"name":"Main 4:4:4 12"},{"name":"Main 4:4:4 16 Intra"}]},"AV1":{"isSupported":"true","Profile":[{"name":"Main"},{"name":"High"},{"name":"Professional"}]}}'
+  };
+
+  for (const config of configs) {
+    try {
+      console.log(`[video.js] Penpencil fallback try: ${config.name} at ${config.url}`);
+      const res = await fetch(config.url, {
+        method: "GET",
+        headers: headers
+      });
+
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.success && body.data) {
+          const data = body.data;
+          const dashUrl = data.dash?.url || "";
+          const drmDetails = data.dash?.drmDetails;
+          const keysList = drmDetails?.keys || [];
+
+          if (dashUrl && keysList.length > 0) {
+            console.log(`[video.js] Penpencil DRM resolution success via ${config.name}`);
+            return {
+              success: true,
+              video: {
+                mpdUrl: dashUrl,
+                drm: true,
+                source: "3",
+              },
+              drm: {
+                kid: keysList[0].kid,
+                key: keysList[0].key,
+              }
+            };
+          } else if (data.hls?.url) {
+            console.log(`[video.js] Penpencil HLS resolution success via ${config.name}`);
+            const hlsUrl = data.hls.url;
+            const host = req.headers.host || "vxproxy.vercel.app";
+            const proto = req.headers["x-forwarded-proto"] || "https";
+            const base64Url = Buffer.from(hlsUrl).toString("base64");
+            const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+            return {
+              success: true,
+              video: {
+                hlsUrl: proxyHlsUrl,
+                drm: false,
+                source: "3",
+              }
+            };
+          }
+        }
+      }
+      console.warn(`[video.js] Penpencil API returned non-OK status ${res.status} or success:false for config ${config.name}`);
+    } catch (e) {
+      console.error(`[video.js] Error fetching from Penpencil: ${e.message}`);
+    }
+  }
+
+  return null;
+}
+
 // ─── MAIN HANDLER ─────────────────────────────────────────────────────────────
 module.exports = async function handler(req, res) {
   setCors(res);
@@ -373,8 +466,23 @@ module.exports = async function handler(req, res) {
     primaryFailReason = `Primary threw exception: ${err.message}`;
   }
 
+  // ─── FALLBACK: Penpencil API ──────────────────────────────────────────────
+  const authHeader = req.headers.authorization || req.headers.Authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    console.warn(`[video.js] Primary failed (${primaryFailReason}). Trying Penpencil fallback for childId=${childId}`);
+    try {
+      const penpencilResult = await tryPenpencilFallback(batchId, childId, authHeader, req);
+      if (penpencilResult) {
+        return res.status(200).json(penpencilResult);
+      }
+      console.warn(`[video.js] Penpencil fallback failed or returned no streams for childId=${childId}`);
+    } catch (penpencilErr) {
+      console.error(`[video.js] Penpencil fallback threw exception: ${penpencilErr.message}`);
+    }
+  }
+
   // ─── FALLBACK: pimaxer.in ─────────────────────────────────────────────────
   // Reached here only if primary failed for any reason
-  console.warn(`[video.js] Primary failed (${primaryFailReason}). Switching to pimaxer fallback for childId=${childId}`);
+  console.warn(`[video.js] Primary and Penpencil fallback failed. Switching to pimaxer fallback for childId=${childId}`);
   return tryPimaxerFallback(batchId, childId, req, res);
 };
