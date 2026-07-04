@@ -1,7 +1,8 @@
 // ─── /api/vx/pw/video ───────────────────────────────────────────────────────
 // GET ?batchId=...&childId=...&subjectId=...
 //
-// Fetches from api-lite.studyratna.org and decrypts using AES-256-CBC.
+// PRIMARY  : Fetches from api-lite.studyratna.org and decrypts using AES-256-CBC.
+// FALLBACK : pimaxer.in API — triggers automatically on any primary error/failure.
 // ────────────────────────────────────────────────────────────────────────────
 
 const crypto = require("crypto");
@@ -11,6 +12,103 @@ const { setCors } = require("../../../lib/pw");
 const INIT_DATA = "query_id=AAFLWuV_AwAAAEta5X_3qb_2&user=%7B%22id%22%3A8588188235%2C%22first_name%22%3A%22Zyrox%20Official%22%2C%22last_name%22%3A%22%22%2C%22username%22%3A%22Official_zyrox%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2FpQ059bLbhG3leut6tQI7cDC5-9zSRI-4Jytk8yFL1BiL3B48veJOVfXTI0aYsW5E.svg%22%7D&auth_date=1782475421&signature=tISDYdxuAYpJY1PnXn2faQrRPrMvGTbIOlbFEW0f8JbCgfu0QOuNXMvLbZKtX8qBFyRMMxH_XEae2dLWu00PCg&hash=fcc32d42fdf01da280c3f16add7d7e25a92bf36f09440b67257423dbfa9b74bd";
 // ────────────────────────────────────────────────────────────────────────────
 
+// ─── FALLBACK: pimaxer.in API ─────────────────────────────────────────────────
+// Called automatically when primary (studyratna) fails for any reason.
+// Maps pimaxer response → same structure as primary so app never breaks.
+// ─────────────────────────────────────────────────────────────────────────────
+async function tryPimaxerFallback(batchId, childId, req, res) {
+  try {
+    const fallbackUrl = `https://api.pimaxer.in/v1/videos/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}`;
+
+    const fallbackRes = await fetch(fallbackUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+        Accept: "application/json",
+      },
+    });
+
+    if (!fallbackRes.ok) {
+      return res.status(fallbackRes.status).json({
+        success: false,
+        error: `Both primary and fallback API failed. Fallback status: ${fallbackRes.status}`,
+        source: "fallback_failed",
+      });
+    }
+
+    const fallbackJson = await fallbackRes.json();
+
+    if (!fallbackJson.success || !fallbackJson.data) {
+      return res.status(502).json({
+        success: false,
+        error: "Fallback API returned unsuccessful response",
+        upstream: fallbackJson,
+        source: "fallback_failed",
+      });
+    }
+
+    const { url: mpdUrl, drmDetails } = fallbackJson.data;
+
+    if (!mpdUrl) {
+      return res.status(502).json({
+        success: false,
+        error: "Fallback API response missing video URL",
+        upstream: fallbackJson,
+        source: "fallback_failed",
+      });
+    }
+
+    // ── Map pimaxer DRM format → our proxy format ──────────────────────────
+    // pimaxer sends drmDetails.data as "kid:key" string
+    // We convert to { kid, key } to match our primary response shape
+    if (drmDetails && drmDetails.drmType === "Clearkey" && drmDetails.data) {
+      const drmParts = drmDetails.data.split(":");
+      const kid = drmParts[0] || "";
+      const key = drmParts[1] || "";
+
+      return res.status(200).json({
+        success: true,
+        video: {
+          mpdUrl: mpdUrl,
+          drm: true,
+          source: "1", // same source tag as primary DRM path — no app-side change needed
+        },
+        drm: {
+          kid: kid,
+          key: key,
+        },
+        _fallback: true, // debug flag — invisible to app logic, useful for logs
+      });
+    }
+
+    // ── Non-DRM MPD from fallback (HLS) ──────────────────────────────────────
+    const host = req.headers.host || "vxproxy.vercel.app";
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const uuidMatch = mpdUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const extractedVideoKey = uuidMatch ? uuidMatch[0] : "";
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(mpdUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
+
+    return res.status(200).json({
+      success: true,
+      video: {
+        hlsUrl: proxyHlsUrl,
+        drm: false,
+        source: "2", // same source tag as primary HLS path
+      },
+      _fallback: true,
+    });
+  } catch (fallbackErr) {
+    return res.status(500).json({
+      success: false,
+      error: "Both primary and fallback API threw exceptions",
+      message: fallbackErr.message,
+      source: "fallback_exception",
+    });
+  }
+}
+
+// ─── MAIN HANDLER ─────────────────────────────────────────────────────────────
 module.exports = async function handler(req, res) {
   setCors(res);
 
@@ -43,141 +141,151 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // ─── PRIMARY: studyratna API ──────────────────────────────────────────────
+  let primaryFailed = false;
+  let primaryFailReason = "";
+
   try {
     const upstreamUrl = `https://api-lite.studyratna.org/v1/pw/playback-manifest/${childId}/${batchId}/${subjectId}`;
 
-    const response = await fetch(upstreamUrl, {
-      method: "GET",
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
-        Accept: "application/json",
-        "x-init-data": INIT_DATA,
-      },
-    });
-
-    if (!response.ok) {
-      return res.status(response.status).json({
-        success: false,
-        error: `VidyaX API failed with status ${response.status}`,
-      });
-    }
-
-    const jsonRes = await response.json();
-    const encryptedText = jsonRes.encrypted;
-
-    if (!encryptedText) {
-      return res.status(502).json({
-        success: false,
-        error: "VidyaX API response structure is invalid (missing encrypted field)",
-        upstream: jsonRes,
-      });
-    }
-
-    // Decryption process
-    let decryptedText;
+    let response;
     try {
-      const parts = encryptedText.split(":");
-      if (parts.length !== 2) {
-        throw new Error("Invalid encrypted format (missing ':' split)");
-      }
-      const [ivHex, cipherHex] = parts;
-      const iv = Buffer.from(ivHex, "hex");
-      const ciphertext = Buffer.from(cipherHex, "hex");
-
-      const key = crypto
-        .createHash("sha256")
-        .update(
-          "939567f60cc4728ee81fc28fae7458af" +
-          INIT_DATA.substring(0, 50)
-        )
-        .digest();
-
-      const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
-      let decrypted = decipher.update(ciphertext);
-      decrypted = Buffer.concat([decrypted, decipher.final()]);
-      decryptedText = decrypted.toString("utf8");
-    } catch (decryptErr) {
-      return res.status(502).json({
-        success: false,
-        error: "Decryption failed",
-        message: decryptErr.message,
-      });
-    }
-
-    // Parse decrypted JSON
-    let decryptedData;
-    try {
-      decryptedData = JSON.parse(decryptedText);
-    } catch (jsonErr) {
-      return res.status(502).json({
-        success: false,
-        error: "Failed to parse decrypted JSON",
-        message: jsonErr.message,
-        rawDecrypted: decryptedText.substring(0, 200),
-      });
-    }
-
-    if (!decryptedData.success || !decryptedData.data) {
-      return res.status(502).json({
-        success: false,
-        error: "VidyaX API returned unsuccessful response inside decrypted payload",
-        upstream: decryptedData,
-      });
-    }
-
-    const { videoUrl, signedUrl, clearkeys } = decryptedData.data;
-
-    let fullUrl = videoUrl || "";
-    const hasClearKeys = clearkeys && clearkeys.length > 0;
-
-    if (hasClearKeys) {
-      fullUrl = fullUrl.replace(".m3u8", ".mpd");
-    }
-
-    if (signedUrl) {
-      if (signedUrl.startsWith("?") && fullUrl.includes("?")) {
-        fullUrl = `${fullUrl}&${signedUrl.substring(1)}`;
-      } else {
-        fullUrl = `${fullUrl}${signedUrl}`;
-      }
-    }
-
-    if (hasClearKeys) {
-      return res.status(200).json({
-        success: true,
-        video: {
-          mpdUrl: fullUrl,
-          drm: true,
-          source: "1"
+      response = await fetch(upstreamUrl, {
+        method: "GET",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+          Accept: "application/json",
+          "x-init-data": INIT_DATA,
         },
-        drm: {
-          kid: clearkeys[0].kid,
-          key: clearkeys[0].k
-        }
       });
-    } else {
-      const host = req.headers.host || "vxproxy.vercel.app";
-      const proto = req.headers["x-forwarded-proto"] || "https";
-      const uuidMatch = fullUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-      const extractedVideoKey = uuidMatch ? uuidMatch[0] : "";
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(fullUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
-
-      return res.status(200).json({
-        success: true,
-        video: {
-          hlsUrl: proxyHlsUrl,
-          drm: false,
-          source: "2"
-        }
-      });
+    } catch (fetchErr) {
+      // Network error — studyratna unreachable, jump to fallback
+      primaryFailed = true;
+      primaryFailReason = `Primary network error: ${fetchErr.message}`;
     }
 
+    // Any non-2xx from primary → fallback
+    if (!primaryFailed && !response.ok) {
+      primaryFailed = true;
+      primaryFailReason = `Primary returned HTTP ${response.status}`;
+    }
+
+    if (!primaryFailed) {
+      const jsonRes = await response.json();
+      const encryptedText = jsonRes.encrypted;
+
+      if (!encryptedText) {
+        // Missing encrypted field → fallback
+        primaryFailed = true;
+        primaryFailReason = "Primary response missing encrypted field";
+      }
+
+      if (!primaryFailed) {
+        // Decryption process
+        let decryptedText;
+        try {
+          const parts = encryptedText.split(":");
+          if (parts.length !== 2) {
+            throw new Error("Invalid encrypted format (missing ':' split)");
+          }
+          const [ivHex, cipherHex] = parts;
+          const iv = Buffer.from(ivHex, "hex");
+          const ciphertext = Buffer.from(cipherHex, "hex");
+
+          const key = crypto
+            .createHash("sha256")
+            .update(
+              "939567f60cc4728ee81fc28fae7458af" +
+              INIT_DATA.substring(0, 50)
+            )
+            .digest();
+
+          const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
+          let decrypted = decipher.update(ciphertext);
+          decrypted = Buffer.concat([decrypted, decipher.final()]);
+          decryptedText = decrypted.toString("utf8");
+        } catch (decryptErr) {
+          primaryFailed = true;
+          primaryFailReason = `Decryption failed: ${decryptErr.message}`;
+        }
+
+        if (!primaryFailed) {
+          // Parse decrypted JSON
+          let decryptedData;
+          try {
+            decryptedData = JSON.parse(decryptedText);
+          } catch (jsonErr) {
+            primaryFailed = true;
+            primaryFailReason = `Decrypted JSON parse failed: ${jsonErr.message}`;
+          }
+
+          if (!primaryFailed) {
+            if (!decryptedData.success || !decryptedData.data) {
+              primaryFailed = true;
+              primaryFailReason = "Primary decrypted payload returned success:false";
+            }
+
+            if (!primaryFailed) {
+              // ── PRIMARY SUCCESS — return as before ──────────────────────
+              const { videoUrl, signedUrl, clearkeys } = decryptedData.data;
+
+              let fullUrl = videoUrl || "";
+              const hasClearKeys = clearkeys && clearkeys.length > 0;
+
+              if (hasClearKeys) {
+                fullUrl = fullUrl.replace(".m3u8", ".mpd");
+              }
+
+              if (signedUrl) {
+                if (signedUrl.startsWith("?") && fullUrl.includes("?")) {
+                  fullUrl = `${fullUrl}&${signedUrl.substring(1)}`;
+                } else {
+                  fullUrl = `${fullUrl}${signedUrl}`;
+                }
+              }
+
+              if (hasClearKeys) {
+                return res.status(200).json({
+                  success: true,
+                  video: {
+                    mpdUrl: fullUrl,
+                    drm: true,
+                    source: "1",
+                  },
+                  drm: {
+                    kid: clearkeys[0].kid,
+                    key: clearkeys[0].k,
+                  },
+                });
+              } else {
+                const host = req.headers.host || "vxproxy.vercel.app";
+                const proto = req.headers["x-forwarded-proto"] || "https";
+                const uuidMatch = fullUrl.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+                const extractedVideoKey = uuidMatch ? uuidMatch[0] : "";
+                const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(fullUrl)}&videoKey=${encodeURIComponent(extractedVideoKey)}`;
+
+                return res.status(200).json({
+                  success: true,
+                  video: {
+                    hlsUrl: proxyHlsUrl,
+                    drm: false,
+                    source: "2",
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
+    }
   } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: "Server error aa gaya",
-      message: err.message,
-    });
+    primaryFailed = true;
+    primaryFailReason = `Primary threw exception: ${err.message}`;
   }
+
+  // ─── FALLBACK: pimaxer.in ─────────────────────────────────────────────────
+  // Reached here only if primary failed for any reason
+  console.warn(`[video.js] Primary failed (${primaryFailReason}). Switching to pimaxer fallback for childId=${childId}`);
+  return tryPimaxerFallback(batchId, childId, req, res);
 };
