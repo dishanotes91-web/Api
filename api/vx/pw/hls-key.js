@@ -1,6 +1,6 @@
 // ─── /api/vx/pw/hls-key ─────────────────────────────────────────────────────
-// GET ?videoKey=...
-// Fetches AES-128 HLS decryption key from StudyRatna and returns raw 16-byte key
+// GET ?videoKey=... or ?keyUrl=...
+// Fetches AES-128 HLS decryption key and returns raw 16-byte key
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { setCors } = require("../../../lib/pw");
@@ -12,11 +12,43 @@ module.exports = async function handler(req, res) {
   setCors(res);
   if (req.method === "OPTIONS") return res.status(200).end();
 
-  const videoKey = req.query.videoKey;
-  if (!videoKey) {
-    return res.status(400).json({ success: false, error: "Missing videoKey" });
+  const { videoKey, keyUrl } = req.query;
+  if (!videoKey && !keyUrl) {
+    return res.status(400).json({ success: false, error: "Missing videoKey or keyUrl" });
   }
 
+  // Pimaxer / Generic HLS Key Proxying (GET with Referer/Origin headers)
+  if (keyUrl) {
+    try {
+      const keyRes = await fetch(keyUrl, {
+        method: "GET",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Referer": "https://deltastudy.site/",
+          "Origin": "https://deltastudy.site",
+        },
+      });
+
+      if (!keyRes.ok) {
+        return res
+          .status(keyRes.status)
+          .json({ success: false, error: `Key fetch from proxy failed: ${keyRes.status}` });
+      }
+
+      const buffer = await keyRes.arrayBuffer();
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Content-Length", buffer.byteLength);
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      return res.status(200).send(Buffer.from(buffer));
+    } catch (err) {
+      return res
+        .status(500)
+        .json({ success: false, error: `Key proxy request failed: ${err.message}` });
+    }
+  }
+
+  // StudyRatna HLS Key Decryption (POST using credentials)
   try {
     const keyEndpoint = `https://api-lite.studyratna.org/V1/pw/keys/hls/${videoKey}`;
     const keyRes = await fetch(keyEndpoint, {

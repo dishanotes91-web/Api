@@ -79,12 +79,22 @@ module.exports = async function handler(req, res) {
         // VOD playlist: just do the standard line-by-line rewrite as before
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
-          if (line.startsWith("#EXT-X-KEY") && videoKey) {
-            const keyProxyUrl = `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`;
-            const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
-            const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
-            const rewrittenKeyLine = `#EXT-X-KEY:METHOD=AES-128,URI="${keyProxyUrl}"${ivPart}`;
-            rewrittenLines.push(rewrittenKeyLine);
+          if (line.startsWith("#EXT-X-KEY")) {
+            const uriMatch = line.match(/URI=["']([^"']+)["']/);
+            if (uriMatch) {
+              const absoluteKeyUrl = new URL(uriMatch[1], baseDirUrl).toString();
+              const keyProxyUrl = videoKey
+                ? `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`
+                : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(absoluteKeyUrl)}`;
+              const methodMatch = line.match(/METHOD=([^,]+)/);
+              const methodPart = methodMatch ? `METHOD=${methodMatch[1]}` : "METHOD=AES-128";
+              const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
+              const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
+              const rewrittenKeyLine = `#EXT-X-KEY:${methodPart},URI="${keyProxyUrl}"${ivPart}`;
+              rewrittenLines.push(rewrittenKeyLine);
+            } else {
+              rewrittenLines.push(line);
+            }
           } else if (line.startsWith("#") || line.trim() === "") {
             rewrittenLines.push(line);
           } else {
@@ -169,12 +179,23 @@ module.exports = async function handler(req, res) {
 
         if (line.startsWith("#EXTINF")) {
           currentInfo = line;
-        } else if (line.startsWith("#EXT-X-KEY") && videoKey) {
-          const keyProxyUrl = `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`;
-          const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
-          const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
-          const rewrittenKeyLine = `#EXT-X-KEY:METHOD=AES-128,URI="${keyProxyUrl}"${ivPart}`;
-          currentHeaderLines.push(rewrittenKeyLine);
+        } else if (line.startsWith("#EXT-X-KEY")) {
+          const uriMatch = line.match(/URI=["']([^"']+)["']/);
+          if (uriMatch) {
+            const absoluteKeyUrl = new URL(uriMatch[1], baseDirUrl).toString();
+            const keyProxyUrl = videoKey
+              ? `${proto}://${host}/api/vx/pw/hls-key?videoKey=${encodeURIComponent(videoKey)}`
+              : `${proto}://${host}/api/vx/pw/hls-key?keyUrl=${encodeURIComponent(absoluteKeyUrl)}`;
+            const methodMatch = line.match(/METHOD=([^,]+)/);
+            const methodPart = methodMatch ? `METHOD=${methodMatch[1]}` : "METHOD=AES-128";
+            const ivMatch = line.match(/IV=(0x[0-9a-fA-F]+)/);
+            const ivPart = ivMatch ? `,IV=${ivMatch[1]}` : "";
+            const rewrittenKeyLine = `#EXT-X-KEY:${methodPart},URI="${keyProxyUrl}"${ivPart}`;
+            currentHeaderLines.push(rewrittenKeyLine);
+          } else {
+            currentHeaderLines.push(line);
+          }
+        }
         } else if (line.startsWith("#")) {
           if (line.startsWith("#EXTM3U") || 
               line.startsWith("#EXT-X-VERSION") || 
