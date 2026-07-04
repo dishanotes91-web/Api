@@ -15,9 +15,30 @@ const INIT_DATA = "query_id=AAFLWuV_AwAAAEta5X_3qb_2&user=%7B%22id%22%3A85881882
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+if (!global.pimaxerMemoryCache) {
+  global.pimaxerMemoryCache = new Map();
+}
+
+const MEMORY_CACHE_TTL = 12 * 60 * 60 * 1000; // 12 hours
+
 async function getCachedPimaxer(batchId, childId) {
-  if (!SUPABASE_URL || !SUPABASE_KEY) return null;
   const cacheKey = `pimaxer:${batchId}:${childId}`;
+
+  // 1. Check L1 Memory Cache first
+  if (global.pimaxerMemoryCache.has(cacheKey)) {
+    const entry = global.pimaxerMemoryCache.get(cacheKey);
+    const now = Date.now();
+    if (now - entry.timestamp < MEMORY_CACHE_TTL) {
+      console.log(`L1 Cache Hit for key: ${cacheKey}`);
+      return entry.data;
+    } else {
+      console.log(`L1 Cache Expired for key: ${cacheKey}`);
+      global.pimaxerMemoryCache.delete(cacheKey);
+    }
+  }
+
+  // 2. Check L2 Database Cache
+  if (!SUPABASE_URL || !SUPABASE_KEY) return null;
   try {
     const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=eq.${encodeURIComponent(cacheKey)}`, {
       headers: {
@@ -28,7 +49,14 @@ async function getCachedPimaxer(batchId, childId) {
     if (dbRes.ok) {
       const data = await dbRes.json();
       if (data && data.length > 0) {
-        return JSON.parse(data[0].message);
+        const parsed = JSON.parse(data[0].message);
+        // Save to L1 Memory Cache
+        global.pimaxerMemoryCache.set(cacheKey, {
+          data: parsed,
+          timestamp: Date.now()
+        });
+        console.log(`L2 Cache Hit and L1 updated for key: ${cacheKey}`);
+        return parsed;
       }
     }
   } catch (err) {
@@ -38,8 +66,17 @@ async function getCachedPimaxer(batchId, childId) {
 }
 
 async function cachePimaxer(batchId, childId, videoData) {
-  if (!SUPABASE_URL || !SUPABASE_KEY) return;
   const cacheKey = `pimaxer:${batchId}:${childId}`;
+
+  // Write to L1 Memory Cache first
+  global.pimaxerMemoryCache.set(cacheKey, {
+    data: videoData,
+    timestamp: Date.now()
+  });
+  console.log(`Saved to L1 Cache for key: ${cacheKey}`);
+
+  // Write to L2 Database Cache
+  if (!SUPABASE_URL || !SUPABASE_KEY) return;
   try {
     await fetch(`${SUPABASE_URL}/rest/v1/maintenance?on_conflict=section`, {
       method: "POST",
@@ -55,6 +92,7 @@ async function cachePimaxer(batchId, childId, videoData) {
         enabled: false
       })
     });
+    console.log(`Saved to L2 DB Cache for key: ${cacheKey}`);
   } catch (err) {
     console.error("Failed to save Pimaxer cache to DB:", err.message);
   }
