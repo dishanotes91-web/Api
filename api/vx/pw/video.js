@@ -12,61 +12,129 @@ const { setCors } = require("../../../lib/pw");
 const INIT_DATA = "query_id=AAFLWuV_AwAAAEta5X_3qb_2&user=%7B%22id%22%3A8588188235%2C%22first_name%22%3A%22Zyrox%20Official%22%2C%22last_name%22%3A%22%22%2C%22username%22%3A%22Official_zyrox%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2FpQ059bLbhG3leut6tQI7cDC5-9zSRI-4Jytk8yFL1BiL3B48veJOVfXTI0aYsW5E.svg%22%7D&auth_date=1782475421&signature=tISDYdxuAYpJY1PnXn2faQrRPrMvGTbIOlbFEW0f8JbCgfu0QOuNXMvLbZKtX8qBFyRMMxH_XEae2dLWu00PCg&hash=fcc32d42fdf01da280c3f16add7d7e25a92bf36f09440b67257423dbfa9b74bd";
 // ────────────────────────────────────────────────────────────────────────────
 
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+async function getCachedPimaxer(batchId, childId) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return null;
+  const cacheKey = `pimaxer:${batchId}:${childId}`;
+  try {
+    const dbRes = await fetch(`${SUPABASE_URL}/rest/v1/maintenance?section=eq.${encodeURIComponent(cacheKey)}`, {
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": `Bearer ${SUPABASE_KEY}`
+      }
+    });
+    if (dbRes.ok) {
+      const data = await dbRes.json();
+      if (data && data.length > 0) {
+        return JSON.parse(data[0].message);
+      }
+    }
+  } catch (err) {
+    console.error("Failed to query Pimaxer DB cache:", err.message);
+  }
+  return null;
+}
+
+async function cachePimaxer(batchId, childId, videoData) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return;
+  const cacheKey = `pimaxer:${batchId}:${childId}`;
+  try {
+    await fetch(`${SUPABASE_URL}/rest/v1/maintenance?on_conflict=section`, {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": `Bearer ${SUPABASE_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates"
+      },
+      body: JSON.stringify({
+        section: cacheKey,
+        message: JSON.stringify(videoData),
+        enabled: false
+      })
+    });
+  } catch (err) {
+    console.error("Failed to save Pimaxer cache to DB:", err.message);
+  }
+}
+
 // ─── FALLBACK: pimaxer.in API ─────────────────────────────────────────────────
 // Called automatically when primary (studyratna) fails for any reason.
 // Maps pimaxer response → same structure as primary so app never breaks.
 // ─────────────────────────────────────────────────────────────────────────────
 async function tryPimaxerFallback(batchId, childId, req, res) {
   try {
-    const fallbackUrl = `https://api.pimaxer.in/v1/videos/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}`;
+    // 1. Check cache first
+    const cachedData = await getCachedPimaxer(batchId, childId);
+    if (cachedData && cachedData.mpdUrl) {
+      const hlsUrl = cachedData.mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=`;
 
-    const fallbackRes = await fetch(fallbackUrl, {
-      method: "GET",
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
-        Accept: "application/json",
-      },
+      return res.status(200).json({
+        success: true,
+        video: {
+          hlsUrl: proxyHlsUrl,
+          drm: false,
+          source: "2",
+        },
+      });
+    }
+
+    // 2. Cache miss: Fetch from Pimaxer with retries
+    const fallbackUrl = `https://api.pimaxer.in/v1/videos/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}`;
+    let fallbackJson = null;
+    let attempts = 0;
+    const maxAttempts = 3;
+    const delayMs = 800;
+
+    while (attempts < maxAttempts) {
+      try {
+        const fallbackRes = await fetch(fallbackUrl, {
+          method: "GET",
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+            Accept: "application/json",
+          },
+        });
+
+        if (fallbackRes.ok) {
+          fallbackJson = await fallbackRes.json();
+          if (fallbackJson && fallbackJson.success && fallbackJson.data && fallbackJson.data.url) {
+            break; // Success! Exit retry loop
+          }
+        }
+        console.warn(`Pimaxer fetch attempt ${attempts + 1} returned status ${fallbackRes.status}`);
+      } catch (err) {
+        console.error(`Pimaxer fetch attempt ${attempts + 1} threw error: ${err.message}`);
+      }
+
+      attempts++;
+      if (attempts < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+
+    if (!fallbackJson || !fallbackJson.success || !fallbackJson.data || !fallbackJson.data.url) {
+      return res.status(502).json({
+        success: false,
+        error: `Both primary and fallback API failed after ${maxAttempts} retry attempts.`,
+        source: "fallback_failed",
+      });
+    }
+
+    const { url: mpdUrl } = fallbackJson.data;
+
+    // Save to cache asynchronously
+    cachePimaxer(batchId, childId, { mpdUrl }).catch(err => {
+      console.error("Asynchronous cache insert failed:", err.message);
     });
 
-    if (!fallbackRes.ok) {
-      return res.status(fallbackRes.status).json({
-        success: false,
-        error: `Both primary and fallback API failed. Fallback status: ${fallbackRes.status}`,
-        source: "fallback_failed",
-      });
-    }
-
-    const fallbackJson = await fallbackRes.json();
-
-    if (!fallbackJson.success || !fallbackJson.data) {
-      return res.status(502).json({
-        success: false,
-        error: "Fallback API returned unsuccessful response",
-        upstream: fallbackJson,
-        source: "fallback_failed",
-      });
-    }
-
-    const { url: mpdUrl, drmDetails } = fallbackJson.data;
-
-    if (!mpdUrl) {
-      return res.status(502).json({
-        success: false,
-        error: "Fallback API response missing video URL",
-        upstream: fallbackJson,
-        source: "fallback_failed",
-      });
-    }
-
-    // ── Return direct pimaxer HLS URL — no proxy needed ──────────────────────
-    // Confirmed: stream.pimaxer.in has NO hotlink/Referer restriction.
-    // Direct m3u8 URL works fine — hls-proxy was causing unnecessary failures.
-    // App sees source:"2" (HLS, no DRM) — no app update required!
-
-    // Build HLS URL: replace .mpd → .m3u8
     const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
-
     const host = req.headers.host || "vxproxy.vercel.app";
     const proto = req.headers["x-forwarded-proto"] || "https";
     const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(hlsUrl)}&videoKey=`;
