@@ -20,16 +20,23 @@ module.exports = async function handler(req, res) {
       return res.status(400).send("Invalid encoded url parameter");
     }
   }
-
   try {
+    const fetchHeaders = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "Referer": "https://deltastudy.site/",
+      "Origin": "https://deltastudy.site",
+    };
+
+    if (decodedUrl.includes("subodhpgcollege.site") || decodedUrl.includes("pwthor.live")) {
+      fetchHeaders["Referer"] = "https://pwthor.live/";
+      fetchHeaders["Origin"] = "https://pwthor.live";
+    }
+
     const response = await fetch(decodedUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Referer": "https://deltastudy.site/",
-        "Origin": "https://deltastudy.site",
-      }
+      headers: fetchHeaders
     });
+
     if (!response.ok) {
       return res.status(response.status).send(`Failed to fetch upstream playlist: ${response.status}`);
     }

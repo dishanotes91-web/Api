@@ -102,9 +102,9 @@ async function cachePimaxer(batchId, childId, videoData) {
 // Called automatically when primary (studyratna) fails for any reason.
 // Maps pimaxer response → same structure as primary so app never breaks.
 // ─────────────────────────────────────────────────────────────────────────────
-async function tryPimaxerFallback(batchId, childId, req, res) {
+
+async function tryPimaxerFallback(batchId, childId, req) {
   try {
-    // 1. Check cache first
     const cachedData = await getCachedPimaxer(batchId, childId);
     if (cachedData && cachedData.mpdUrl) {
       const hlsUrl = cachedData.mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
@@ -113,17 +113,16 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
       const base64Url = Buffer.from(hlsUrl).toString("base64");
       const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
-      return res.status(200).json({
+      return {
         success: true,
         video: {
           hlsUrl: proxyHlsUrl,
           drm: false,
           source: "2",
         },
-      });
+      };
     }
 
-    // 2. Cache miss: Fetch from Pimaxer with retries
     const fallbackUrl = `https://api.pimaxer.in/v1/videos/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}`;
     let fallbackJson = null;
     let attempts = 0;
@@ -144,7 +143,7 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
         if (fallbackRes.ok) {
           fallbackJson = await fallbackRes.json();
           if (fallbackJson && fallbackJson.success && fallbackJson.data && fallbackJson.data.url) {
-            break; // Success! Exit retry loop
+            break;
           }
         }
         console.warn(`Pimaxer fetch attempt ${attempts + 1} returned status ${fallbackRes.status}`);
@@ -159,16 +158,11 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
     }
 
     if (!fallbackJson || !fallbackJson.success || !fallbackJson.data || !fallbackJson.data.url) {
-      return res.status(502).json({
-        success: false,
-        error: `Both primary and fallback API failed after ${maxAttempts} retry attempts.`,
-        source: "fallback_failed",
-      });
+      return null;
     }
 
     const { url: mpdUrl } = fallbackJson.data;
 
-    // Save to cache asynchronously
     cachePimaxer(batchId, childId, { mpdUrl }).catch(err => {
       console.error("Asynchronous cache insert failed:", err.message);
     });
@@ -179,21 +173,17 @@ async function tryPimaxerFallback(batchId, childId, req, res) {
     const base64Url = Buffer.from(hlsUrl).toString("base64");
     const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
-    return res.status(200).json({
+    return {
       success: true,
       video: {
         hlsUrl: proxyHlsUrl,
         drm: false,
         source: "2",
       },
-    });
+    };
   } catch (fallbackErr) {
-    return res.status(500).json({
-      success: false,
-      error: "Both primary and fallback API threw exceptions",
-      message: fallbackErr.message,
-      source: "fallback_exception",
-    });
+    console.error(`[video.js] tryPimaxerFallback exception: ${fallbackErr.message}`);
+    return null;
   }
 }
 
@@ -290,6 +280,130 @@ async function tryPenpencilFallback(batchId, childId, authHeader, req) {
   return null;
 }
 
+async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
+  try {
+    const pwthorToken = process.env.PWTHOR_AUTH_TOKEN || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtb2JpbGUiOiI4OTg5MjgwOTA4IiwibmFtZSI6Ik1heWFuayIsImlhdCI6MTc4MzE4OTE0OCwiZXhwIjoxNzkwOTY1MTQ4fQ.Lvp5033kx-SJ1sMkpm95wdDwVaZEv9-sYw4Mi2JS4Us";
+    const watchUrl = `https://pwthor.live/watch?batchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(subjectId)}&ChildId=${encodeURIComponent(childId)}&Type=penpencilvdo&VideoUrl=&isLocked=true`;
+
+    console.log(`[video.js] Starting PWThor fallback flow for childId=${childId}`);
+
+    const headers = {
+      'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
+      'accept-language': 'en-GB,en-US;q=0.9,en;q=0.8',
+      'cookie': `auth_token=${pwthorToken}`,
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36'
+    };
+
+    const watchRes = await fetch(watchUrl, { headers });
+    if (!watchRes.ok) {
+      console.warn(`[video.js] PWThor watch page returned non-OK status: ${watchRes.status}`);
+      return null;
+    }
+
+    const setCookieHeaders = watchRes.headers.getSetCookie ? watchRes.headers.getSetCookie() : [watchRes.headers.get('set-cookie')].filter(Boolean);
+    let apiHandshakeCookie = '';
+    for (const cookieStr of setCookieHeaders) {
+      if (cookieStr.includes('api_handshake=')) {
+        apiHandshakeCookie = cookieStr.split(';')[0];
+        break;
+      }
+    }
+
+    if (!apiHandshakeCookie) {
+      console.warn("[video.js] PWThor watch page did not return api_handshake cookie!");
+      return null;
+    }
+
+    const html = await watchRes.text();
+    const secureTokenMatch = html.match(/\\"secureToken\\"\s*:\s*\\"([^\\"]+)\\"/) || html.match(/"secureToken"\s*:\s*"([^"]+)"/);
+    const dynamicKeyMatch = html.match(/\\"dynamicKey\\"\s*:\s*\\"([^\\"]+)\\"/) || html.match(/"dynamicKey"\s*:\s*"([^"]+)"/);
+
+    if (!secureTokenMatch) {
+      console.warn("[video.js] Could not find secureToken in PWThor watch page HTML!");
+      return null;
+    }
+
+    const secureToken = secureTokenMatch[1];
+    const dynamicKey = dynamicKeyMatch ? dynamicKeyMatch[1] : "v";
+
+    const apiUrl = `https://pwthor.live/api/get-video-url?${dynamicKey}=${encodeURIComponent(secureToken)}`;
+    const apiHeaders = {
+      'accept': '*/*',
+      'accept-language': 'en-GB,en-US;q=0.9,en;q=0.8',
+      'cookie': `auth_token=${pwthorToken}; ${apiHandshakeCookie}`,
+      'referer': watchUrl,
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+      'priority': 'u=1, i',
+      'sec-ch-ua': '"Google Chrome";v="149", "Chromium";v="149", "Not)A;Brand";v="24"',
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Windows"',
+      'sec-fetch-dest': 'empty',
+      'sec-fetch-mode': 'cors',
+      'sec-fetch-site': 'same-origin'
+    };
+
+    const apiRes = await fetch(apiUrl, { headers: apiHeaders });
+    if (!apiRes.ok) {
+      console.warn(`[video.js] PWThor get-video-url API returned non-OK status: ${apiRes.status}`);
+      return null;
+    }
+
+    const apiJson = await apiRes.json();
+    if (!apiJson || !apiJson.success || !apiJson.data || !apiJson.data.url) {
+      console.warn("[video.js] PWThor get-video-url API response success is false or missing URL data");
+      return null;
+    }
+
+    const videoData = apiJson.data;
+    let fullSignedUrl = videoData.url;
+    if (videoData.signedUrl) {
+      if (videoData.signedUrl.startsWith("?") && fullSignedUrl.includes("?")) {
+        fullSignedUrl = fullSignedUrl + "&" + videoData.signedUrl.substring(1);
+      } else {
+        fullSignedUrl = fullSignedUrl + videoData.signedUrl;
+      }
+    }
+
+    const subodhProxyUrl = `https://pwthorproxy.subodhpgcollege.site/get-proxy?url=${encodeURIComponent(fullSignedUrl)}`;
+    const proxyRes = await fetch(subodhProxyUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      }
+    });
+
+    if (!proxyRes.ok) {
+      console.warn(`[video.js] Subodh proxy returned non-OK status: ${proxyRes.status}`);
+      return null;
+    }
+
+    const proxyJson = await proxyRes.json();
+    if (!proxyJson || proxyJson.status !== 'success' || !proxyJson.m3u8_url) {
+      console.warn("[video.js] Subodh proxy response status is not success or missing m3u8_url");
+      return null;
+    }
+
+    const rawHlsUrl = proxyJson.m3u8_url.replace(".mpd", ".m3u8");
+
+    const host = req.headers.host || "vxproxy.vercel.app";
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const base64Url = Buffer.from(rawHlsUrl).toString("base64");
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+    console.log(`[video.js] PWThor fallback successfully resolved for childId=${childId}`);
+    return {
+      success: true,
+      video: {
+        hlsUrl: proxyHlsUrl,
+        drm: false,
+        source: "4",
+      }
+    };
+  } catch (err) {
+    console.error(`[video.js] Exception in tryPwthorFallback: ${err.message}`);
+    return null;
+  }
+}
+
 // ─── MAIN HANDLER ─────────────────────────────────────────────────────────────
 module.exports = async function handler(req, res) {
   setCors(res);
@@ -323,7 +437,32 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  // ─── PRIMARY: studyratna API ──────────────────────────────────────────────
+  // ─── 1. PRIMARY SOURCE: pwthor.live ───────────────────────────────────────
+  console.log(`[video.js] Trying primary source: PWThor fallback for childId=${childId}`);
+  try {
+    const pwthorResult = await tryPwthorFallback(batchId, childId, subjectId, req, res);
+    if (pwthorResult) {
+      return res.status(200).json(pwthorResult);
+    }
+    console.warn(`[video.js] PWThor primary source returned no streams for childId=${childId}`);
+  } catch (pwthorErr) {
+    console.error(`[video.js] PWThor primary source threw exception: ${pwthorErr.message}`);
+  }
+
+  // ─── 2. SECONDARY SOURCE: pimaxer.in ──────────────────────────────────────
+  console.log(`[video.js] PWThor failed. Trying secondary source: pimaxer fallback for childId=${childId}`);
+  try {
+    const pimaxerResult = await tryPimaxerFallback(batchId, childId, req);
+    if (pimaxerResult) {
+      return res.status(200).json(pimaxerResult);
+    }
+    console.warn(`[video.js] Pimaxer secondary source returned no streams for childId=${childId}`);
+  } catch (pimaxerErr) {
+    console.error(`[video.js] Pimaxer secondary source threw exception: ${pimaxerErr.message}`);
+  }
+
+  // ─── 3. TERTIARY SOURCES: Studyratna API (Original Primary) ───────────────
+  console.log(`[video.js] Pimaxer failed. Trying tertiary source: Studyratna API for childId=${childId}`);
   let primaryFailed = false;
   let primaryFailReason = "";
 
@@ -466,7 +605,7 @@ module.exports = async function handler(req, res) {
     primaryFailReason = `Primary threw exception: ${err.message}`;
   }
 
-  // ─── FALLBACK: Penpencil API ──────────────────────────────────────────────
+  // ─── 4. QUATERNARY SOURCE: Penpencil API ───────────────────────────────────
   const authHeader = req.headers.authorization || req.headers.Authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
     console.warn(`[video.js] Primary failed (${primaryFailReason}). Trying Penpencil fallback for childId=${childId}`);
@@ -481,8 +620,9 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // ─── FALLBACK: pimaxer.in ─────────────────────────────────────────────────
-  // Reached here only if primary failed for any reason
-  console.warn(`[video.js] Primary and Penpencil fallback failed. Switching to pimaxer fallback for childId=${childId}`);
-  return tryPimaxerFallback(batchId, childId, req, res);
+  return res.status(502).json({
+    success: false,
+    error: "All fallback pipelines failed to resolve a playable manifest.",
+    source: "all_fallbacks_failed",
+  });
 };
