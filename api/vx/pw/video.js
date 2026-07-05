@@ -282,8 +282,8 @@ async function tryPenpencilFallback(batchId, childId, authHeader, req) {
 
 async function tryPwthorFallback(batchId, childId, subjectId, req, res, debugInfo = {}) {
   try {
-    const pwthorToken = process.env.PWTHOR_AUTH_TOKEN || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtb2JpbGUiOiI4OTg5MjgwOTA4IiwibmFtZSI6Ik1heWFuayIsImlhdCI6MTc4MzE4OTE0OCwiZXhwIjoxNzkwOTY1MTQ4fQ.Lvp5033kx-SJ1sMkpm95wdDwVaZEv9-sYw4Mi2JS4Us";
-    const watchUrl = `https://pwthor.vercel.app/watch?batchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(subjectId)}&ChildId=${encodeURIComponent(childId)}&Type=penpencilvdo&VideoUrl=&isLocked=true`;
+    const pwthorToken = process.env.PWTHOR_AUTH_TOKEN || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtb2JpbGUiOiI4MTA5OTQ0NzExIiwibmFtZSI6IkJoYXZpc2h5IiwiaWF0IjoxNzgzMjMxMjkwLCJleHAiOjE3OTEwMDcyOTB9.rO0xDMRjO-dAOMzwGEq0eY12qNiKpWUEvqB-KU5Ry7Q";
+    const watchUrl = `https://pwthor.live/watch?batchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(subjectId)}&ChildId=${encodeURIComponent(childId)}&Type=penpencilvdo&VideoUrl=&isLocked=true`;
 
     console.log(`[video.js] Starting PWThor fallback flow for childId=${childId}`);
     debugInfo.watchUrl = watchUrl;
@@ -335,7 +335,7 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res, debugInf
     const secureToken = secureTokenMatch[1];
     const dynamicKey = dynamicKeyMatch ? dynamicKeyMatch[1] : "v";
 
-    const apiUrl = `https://pwthor.vercel.app/api/get-video-url?${dynamicKey}=${encodeURIComponent(secureToken)}`;
+    const apiUrl = `https://pwthor.live/api/get-video-url?${dynamicKey}=${encodeURIComponent(secureToken)}`;
     debugInfo.apiUrl = apiUrl;
     const apiHeaders = {
       'accept': '*/*',
