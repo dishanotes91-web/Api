@@ -98,6 +98,23 @@ async function cachePimaxer(batchId, childId, videoData) {
   }
 }
 
+// ─── STREAM HELPER ──────────────────────────────────────────────────────────
+async function isStreamAvailable(hlsUrl) {
+  try {
+    const res = await fetch(hlsUrl, {
+      method: "GET",
+      headers: {
+        "Range": "bytes=0-100",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+      }
+    });
+    return res.ok;
+  } catch (err) {
+    console.warn(`[video.js] Stream health check failed for ${hlsUrl}: ${err.message}`);
+    return false;
+  }
+}
+
 // ─── FALLBACK: pimaxer.in API ─────────────────────────────────────────────────
 // Called automatically when primary (studyratna) fails for any reason.
 // Maps pimaxer response → same structure as primary so app never breaks.
@@ -108,19 +125,25 @@ async function tryPimaxerFallback(batchId, childId, req) {
     const cachedData = await getCachedPimaxer(batchId, childId);
     if (cachedData && cachedData.mpdUrl) {
       const hlsUrl = cachedData.mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
-      const host = req.headers.host || "vxproxy.vercel.app";
-      const proto = req.headers["x-forwarded-proto"] || "https";
-      const base64Url = Buffer.from(hlsUrl).toString("base64");
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+      
+      console.log(`[video.js] Checking cached Pimaxer stream health: ${hlsUrl}`);
+      const isHealthy = await isStreamAvailable(hlsUrl);
+      if (isHealthy) {
+        const host = req.headers.host || "vxproxy.vercel.app";
+        const proto = req.headers["x-forwarded-proto"] || "https";
+        const base64Url = Buffer.from(hlsUrl).toString("base64");
+        const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
-      return {
-        success: true,
-        video: {
-          hlsUrl: proxyHlsUrl,
-          drm: false,
-          source: "2",
-        },
-      };
+        return {
+          success: true,
+          video: {
+            hlsUrl: proxyHlsUrl,
+            drm: false,
+            source: "2",
+          },
+        };
+      }
+      console.warn(`[video.js] Cached Pimaxer stream is unhealthy. Skipping cache.`);
     }
 
     const fallbackUrl = `https://api.pimaxer.in/v1/videos/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}`;
@@ -162,12 +185,19 @@ async function tryPimaxerFallback(batchId, childId, req) {
     }
 
     const { url: mpdUrl } = fallbackJson.data;
+    const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
+
+    console.log(`[video.js] Checking fresh Pimaxer stream health: ${hlsUrl}`);
+    const isHealthy = await isStreamAvailable(hlsUrl);
+    if (!isHealthy) {
+      console.warn(`[video.js] Fresh Pimaxer stream is unhealthy/down. Failing Pimaxer fallback.`);
+      return null;
+    }
 
     cachePimaxer(batchId, childId, { mpdUrl }).catch(err => {
       console.error("Asynchronous cache insert failed:", err.message);
     });
 
-    const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
     const host = req.headers.host || "vxproxy.vercel.app";
     const proto = req.headers["x-forwarded-proto"] || "https";
     const base64Url = Buffer.from(hlsUrl).toString("base64");
