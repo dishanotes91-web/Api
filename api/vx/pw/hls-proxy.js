@@ -129,9 +129,7 @@ module.exports = async function handler(req, res) {
           } else {
             const resolvedUrl = new URL(line, baseDirUrl).toString();
             const resolvedWithParams = appendQueryParams(resolvedUrl);
-            const base64SegUrl = Buffer.from(resolvedWithParams).toString("base64");
-            const proxySegUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64SegUrl)}&videoKey=${encodeURIComponent(videoKey || "")}`;
-            rewrittenLines.push(proxySegUrl);
+            rewrittenLines.push(resolvedWithParams);
           }
         }
         res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
@@ -318,9 +316,7 @@ module.exports = async function handler(req, res) {
 
       for (const seg of mergedSegments) {
         outputLines.push(seg.info);
-        const base64SegUrl = Buffer.from(seg.url).toString("base64");
-        const proxySegUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64SegUrl)}&videoKey=${encodeURIComponent(videoKey || "")}`;
-        outputLines.push(proxySegUrl);
+        outputLines.push(seg.url);
       }
 
       res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
