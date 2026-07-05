@@ -292,7 +292,8 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res, debugInf
       'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
       'accept-language': 'en-GB,en-US;q=0.9,en;q=0.8',
       'cookie': `auth_token=${pwthorToken}`,
-      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36'
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+      'x-bypass-key': 'vxproxy-bypass-token'
     };
 
     const watchRes = await fetch(watchUrl, { headers });
@@ -348,7 +349,8 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res, debugInf
       'sec-ch-ua-platform': '"Windows"',
       'sec-fetch-dest': 'empty',
       'sec-fetch-mode': 'cors',
-      'sec-fetch-site': 'same-origin'
+      'sec-fetch-site': 'same-origin',
+      'x-bypass-key': 'vxproxy-bypass-token'
     };
 
     const apiRes = await fetch(apiUrl, { headers: apiHeaders });
