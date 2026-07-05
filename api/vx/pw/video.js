@@ -280,12 +280,13 @@ async function tryPenpencilFallback(batchId, childId, authHeader, req) {
   return null;
 }
 
-async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
+async function tryPwthorFallback(batchId, childId, subjectId, req, res, debugInfo = {}) {
   try {
     const pwthorToken = process.env.PWTHOR_AUTH_TOKEN || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtb2JpbGUiOiI4OTg5MjgwOTA4IiwibmFtZSI6Ik1heWFuayIsImlhdCI6MTc4MzE4OTE0OCwiZXhwIjoxNzkwOTY1MTQ4fQ.Lvp5033kx-SJ1sMkpm95wdDwVaZEv9-sYw4Mi2JS4Us";
     const watchUrl = `https://pwthor.live/watch?batchId=${encodeURIComponent(batchId)}&SubjectId=${encodeURIComponent(subjectId)}&ChildId=${encodeURIComponent(childId)}&Type=penpencilvdo&VideoUrl=&isLocked=true`;
 
     console.log(`[video.js] Starting PWThor fallback flow for childId=${childId}`);
+    debugInfo.watchUrl = watchUrl;
 
     const headers = {
       'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8',
@@ -295,7 +296,10 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
     };
 
     const watchRes = await fetch(watchUrl, { headers });
+    debugInfo.watchStatus = watchRes.status;
     if (!watchRes.ok) {
+      const text = await watchRes.text();
+      debugInfo.watchError = `PWThor watch page returned non-OK status: ${watchRes.status}, preview: ${text.substring(0, 200)}`;
       console.warn(`[video.js] PWThor watch page returned non-OK status: ${watchRes.status}`);
       return null;
     }
@@ -309,7 +313,9 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
       }
     }
 
+    debugInfo.hasApiHandshakeCookie = !!apiHandshakeCookie;
     if (!apiHandshakeCookie) {
+      debugInfo.watchError = "PWThor watch page did not return api_handshake cookie!";
       console.warn("[video.js] PWThor watch page did not return api_handshake cookie!");
       return null;
     }
@@ -318,7 +324,9 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
     const secureTokenMatch = html.match(/\\"secureToken\\"\s*:\s*\\"([^\\"]+)\\"/) || html.match(/"secureToken"\s*:\s*"([^"]+)"/);
     const dynamicKeyMatch = html.match(/\\"dynamicKey\\"\s*:\s*\\"([^\\"]+)\\"/) || html.match(/"dynamicKey"\s*:\s*"([^"]+)"/);
 
+    debugInfo.hasSecureTokenMatch = !!secureTokenMatch;
     if (!secureTokenMatch) {
+      debugInfo.watchError = "Could not find secureToken in PWThor watch page HTML! HTML Length: " + html.length;
       console.warn("[video.js] Could not find secureToken in PWThor watch page HTML!");
       return null;
     }
@@ -327,6 +335,7 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
     const dynamicKey = dynamicKeyMatch ? dynamicKeyMatch[1] : "v";
 
     const apiUrl = `https://pwthor.live/api/get-video-url?${dynamicKey}=${encodeURIComponent(secureToken)}`;
+    debugInfo.apiUrl = apiUrl;
     const apiHeaders = {
       'accept': '*/*',
       'accept-language': 'en-GB,en-US;q=0.9,en;q=0.8',
@@ -343,13 +352,18 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
     };
 
     const apiRes = await fetch(apiUrl, { headers: apiHeaders });
+    debugInfo.apiStatus = apiRes.status;
     if (!apiRes.ok) {
+      const text = await apiRes.text();
+      debugInfo.apiError = `PWThor get-video-url API returned non-OK status: ${apiRes.status}, preview: ${text.substring(0, 200)}`;
       console.warn(`[video.js] PWThor get-video-url API returned non-OK status: ${apiRes.status}`);
       return null;
     }
 
     const apiJson = await apiRes.json();
+    debugInfo.apiJsonSuccess = !!(apiJson && apiJson.success);
     if (!apiJson || !apiJson.success || !apiJson.data || !apiJson.data.url) {
+      debugInfo.apiError = "PWThor get-video-url API response success is false or missing URL data. Json: " + JSON.stringify(apiJson);
       console.warn("[video.js] PWThor get-video-url API response success is false or missing URL data");
       return null;
     }
@@ -365,19 +379,25 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
     }
 
     const subodhProxyUrl = `https://pwthorproxy.subodhpgcollege.site/get-proxy?url=${encodeURIComponent(fullSignedUrl)}`;
+    debugInfo.subodhProxyUrl = subodhProxyUrl;
     const proxyRes = await fetch(subodhProxyUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
       }
     });
 
+    debugInfo.proxyStatus = proxyRes.status;
     if (!proxyRes.ok) {
+      const text = await proxyRes.text();
+      debugInfo.proxyError = `Subodh proxy returned non-OK status: ${proxyRes.status}, preview: ${text.substring(0, 200)}`;
       console.warn(`[video.js] Subodh proxy returned non-OK status: ${proxyRes.status}`);
       return null;
     }
 
     const proxyJson = await proxyRes.json();
+    debugInfo.proxyJsonSuccess = !!(proxyJson && proxyJson.status === 'success');
     if (!proxyJson || proxyJson.status !== 'success' || !proxyJson.m3u8_url) {
+      debugInfo.proxyError = "Subodh proxy response status is not success or missing m3u8_url. Json: " + JSON.stringify(proxyJson);
       console.warn("[video.js] Subodh proxy response status is not success or missing m3u8_url");
       return null;
     }
@@ -399,6 +419,7 @@ async function tryPwthorFallback(batchId, childId, subjectId, req, res) {
       }
     };
   } catch (err) {
+    debugInfo.exception = err.message;
     console.error(`[video.js] Exception in tryPwthorFallback: ${err.message}`);
     return null;
   }
@@ -439,13 +460,17 @@ module.exports = async function handler(req, res) {
 
   // ─── 1. PRIMARY SOURCE: pwthor.live ───────────────────────────────────────
   console.log(`[video.js] Trying primary source: PWThor fallback for childId=${childId}`);
+  const isDebug = req.query.debug === "true" || req.query.Debug === "true";
+  const pwthorDebug = {};
   try {
-    const pwthorResult = await tryPwthorFallback(batchId, childId, subjectId, req, res);
+    const pwthorResult = await tryPwthorFallback(batchId, childId, subjectId, req, res, pwthorDebug);
     if (pwthorResult) {
+      if (isDebug) pwthorResult.debug = { pwthor: pwthorDebug };
       return res.status(200).json(pwthorResult);
     }
     console.warn(`[video.js] PWThor primary source returned no streams for childId=${childId}`);
   } catch (pwthorErr) {
+    pwthorDebug.exception = pwthorErr.message;
     console.error(`[video.js] PWThor primary source threw exception: ${pwthorErr.message}`);
   }
 
@@ -454,6 +479,7 @@ module.exports = async function handler(req, res) {
   try {
     const pimaxerResult = await tryPimaxerFallback(batchId, childId, req);
     if (pimaxerResult) {
+      if (isDebug) pimaxerResult.debug = { pwthor: pwthorDebug, pimaxer: "resolved" };
       return res.status(200).json(pimaxerResult);
     }
     console.warn(`[video.js] Pimaxer secondary source returned no streams for childId=${childId}`);
