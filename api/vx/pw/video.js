@@ -439,6 +439,7 @@ module.exports = async function handler(req, res) {
   }
 
   // Support both case variations
+  // Trigger deployment modification
   const batchId = req.query.batchId || req.query.BatchId;
   const childId = req.query.childId || req.query.ChildId || req.query.contentId || req.query.ContentId;
   const subjectId = req.query.subjectId || req.query.SubjectId;
