@@ -1,12 +1,104 @@
 // ─── /api/vx/pw/video ───────────────────────────────────────────────────────
 // GET ?batchId=...&childId=...&subjectId=...
 //
-// PRIMARY  : Fetches from api-lite.studyratna.org and decrypts using AES-256-CBC.
-// FALLBACK : pimaxer.in API — triggers automatically on any primary error/failure.
+// PRIMARY  : video-services.onrender.com (no auth, returns MPD + ClearKeys)
+// SECONDARY: pimaxer.in API (no auth, returns MPD + ClearKeys)
+// TERTIARY : studyratna / pwthor / penpencil fallbacks
 // ────────────────────────────────────────────────────────────────────────────
 
 const crypto = require("crypto");
 const { setCors } = require("../../../lib/pw");
+
+// ─── PRIMARY SOURCE: video-services.onrender.com ─────────────────────────────
+// No auth required. Returns MPD URL + DRM ClearKeys wrapped in JWTs.
+// ─────────────────────────────────────────────────────────────────────────────
+async function tryVideoServicesPrimary(batchId, childId, req) {
+  try {
+    const url = `https://video-services.onrender.com/api/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}&urlType=penpencilvdo`;
+    console.log(`[video.js] Trying video-services primary: ${url}`);
+
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!res.ok) {
+      console.warn(`[video.js] video-services returned status ${res.status}`);
+      return null;
+    }
+
+    const json = await res.json();
+    if (!json.success || !json.data) {
+      console.warn("[video.js] video-services returned success:false or no data");
+      return null;
+    }
+
+    const data = json.data;
+    const mpdUrl = data.url || data.videoDetails?.videoUrl || "";
+
+    if (!mpdUrl) {
+      console.warn("[video.js] video-services: no MPD URL found in response");
+      return null;
+    }
+
+    // Extract DRM keys from JWT if available
+    let kid = "";
+    let key = "";
+    const drmKeysJwt = data.videoDetails?.drmKeys;
+    if (drmKeysJwt && typeof drmKeysJwt === "string") {
+      try {
+        const parts = drmKeysJwt.split(".");
+        if (parts.length === 3) {
+          const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
+          kid = payload.kid || "";
+          key = payload.key || "";
+        }
+      } catch (jwtErr) {
+        console.warn(`[video.js] Failed to decode drmKeys JWT: ${jwtErr.message}`);
+      }
+    }
+
+    if (kid && key) {
+      console.log(`[video.js] video-services: DRM resolution SUCCESS (kid=${kid.substring(0, 8)}...)`);
+      return {
+        success: true,
+        video: {
+          mpdUrl: mpdUrl,
+          drm: true,
+          source: "1",
+        },
+        drm: {
+          kid: kid,
+          key: key,
+        },
+      };
+    }
+
+    // No DRM keys — try HLS fallback
+    const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
+    const host = req.headers.host || "vxproxy.vercel.app";
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const base64Url = Buffer.from(hlsUrl).toString("base64");
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+    console.log("[video.js] video-services: HLS resolution SUCCESS (no DRM)");
+    return {
+      success: true,
+      video: {
+        hlsUrl: proxyHlsUrl,
+        drm: false,
+        source: "1",
+      },
+    };
+  } catch (err) {
+    console.error(`[video.js] tryVideoServicesPrimary exception: ${err.message}`);
+    return null;
+  }
+}
 
 // ─── Constant initData — replace with your actual secret ────────────────────
 const INIT_DATA = "query_id=AAFLWuV_AwAAAEta5X_3qb_2&user=%7B%22id%22%3A8588188235%2C%22first_name%22%3A%22Zyrox%20Official%22%2C%22last_name%22%3A%22%22%2C%22username%22%3A%22Official_zyrox%22%2C%22language_code%22%3A%22en%22%2C%22allows_write_to_pm%22%3Atrue%2C%22photo_url%22%3A%22https%3A%5C%2F%5C%2Ft.me%5C%2Fi%5C%2Fuserpic%5C%2F320%5C%2FpQ059bLbhG3leut6tQI7cDC5-9zSRI-4Jytk8yFL1BiL3B48veJOVfXTI0aYsW5E.svg%22%7D&auth_date=1782475421&signature=tISDYdxuAYpJY1PnXn2faQrRPrMvGTbIOlbFEW0f8JbCgfu0QOuNXMvLbZKtX8qBFyRMMxH_XEae2dLWu00PCg&hash=fcc32d42fdf01da280c3f16add7d7e25a92bf36f09440b67257423dbfa9b74bd";
@@ -471,7 +563,6 @@ module.exports = async function handler(req, res) {
   }
 
   // Support both case variations
-  // Trigger deployment modification
   const batchId = req.query.batchId || req.query.BatchId;
   const childId = req.query.childId || req.query.ChildId || req.query.contentId || req.query.ContentId;
   const subjectId = req.query.subjectId || req.query.SubjectId;
@@ -491,9 +582,36 @@ module.exports = async function handler(req, res) {
     });
   }
 
-  // ─── 1. PRIMARY SOURCE: pwthor.live ───────────────────────────────────────
-  console.log(`[video.js] Trying primary source: PWThor fallback for childId=${childId}`);
   const isDebug = req.query.debug === "true" || req.query.Debug === "true";
+
+  // ─── 1. PRIMARY SOURCE: video-services.onrender.com ───────────────────────
+  console.log(`[video.js] [1/5] Trying PRIMARY: video-services.onrender.com for childId=${childId}`);
+  try {
+    const vsResult = await tryVideoServicesPrimary(batchId, childId, req);
+    if (vsResult) {
+      if (isDebug) vsResult.debug = { source: "video-services.onrender.com" };
+      return res.status(200).json(vsResult);
+    }
+    console.warn(`[video.js] PRIMARY (video-services) returned no streams for childId=${childId}`);
+  } catch (vsErr) {
+    console.error(`[video.js] PRIMARY (video-services) threw exception: ${vsErr.message}`);
+  }
+
+  // ─── 2. SECONDARY SOURCE: pimaxer.in ─────────────────────────────────────
+  console.log(`[video.js] [2/5] Trying SECONDARY: pimaxer.in for childId=${childId}`);
+  try {
+    const pimaxerResult = await tryPimaxerFallback(batchId, childId, req);
+    if (pimaxerResult) {
+      if (isDebug) pimaxerResult.debug = { source: "pimaxer.in" };
+      return res.status(200).json(pimaxerResult);
+    }
+    console.warn(`[video.js] SECONDARY (pimaxer) returned no streams for childId=${childId}`);
+  } catch (pimaxerErr) {
+    console.error(`[video.js] SECONDARY (pimaxer) threw exception: ${pimaxerErr.message}`);
+  }
+
+  // ─── 3. TERTIARY SOURCE: PWThor ──────────────────────────────────────────
+  console.log(`[video.js] [3/5] Trying TERTIARY: PWThor for childId=${childId}`);
   const pwthorDebug = {};
   try {
     const pwthorResult = await tryPwthorFallback(batchId, childId, subjectId, req, res, pwthorDebug);
@@ -501,27 +619,14 @@ module.exports = async function handler(req, res) {
       if (isDebug) pwthorResult.debug = { pwthor: pwthorDebug };
       return res.status(200).json(pwthorResult);
     }
-    console.warn(`[video.js] PWThor primary source returned no streams for childId=${childId}`);
+    console.warn(`[video.js] TERTIARY (PWThor) returned no streams for childId=${childId}`);
   } catch (pwthorErr) {
     pwthorDebug.exception = pwthorErr.message;
-    console.error(`[video.js] PWThor primary source threw exception: ${pwthorErr.message}`);
+    console.error(`[video.js] TERTIARY (PWThor) threw exception: ${pwthorErr.message}`);
   }
 
-  // ─── 2. SECONDARY SOURCE: pimaxer.in ──────────────────────────────────────
-  console.log(`[video.js] PWThor failed. Trying secondary source: pimaxer fallback for childId=${childId}`);
-  try {
-    const pimaxerResult = await tryPimaxerFallback(batchId, childId, req);
-    if (pimaxerResult) {
-      if (isDebug) pimaxerResult.debug = { pwthor: pwthorDebug, pimaxer: "resolved" };
-      return res.status(200).json(pimaxerResult);
-    }
-    console.warn(`[video.js] Pimaxer secondary source returned no streams for childId=${childId}`);
-  } catch (pimaxerErr) {
-    console.error(`[video.js] Pimaxer secondary source threw exception: ${pimaxerErr.message}`);
-  }
-
-  // ─── 3. TERTIARY SOURCES: Studyratna API (Original Primary) ───────────────
-  console.log(`[video.js] Pimaxer failed. Trying tertiary source: Studyratna API for childId=${childId}`);
+  // ─── 4. QUATERNARY SOURCE: Studyratna API ────────────────────────────────
+  console.log(`[video.js] [4/5] Trying QUATERNARY: Studyratna API for childId=${childId}`);
   let primaryFailed = false;
   let primaryFailReason = "";
 
@@ -540,15 +645,13 @@ module.exports = async function handler(req, res) {
         },
       });
     } catch (fetchErr) {
-      // Network error — studyratna unreachable, jump to fallback
       primaryFailed = true;
-      primaryFailReason = `Primary network error: ${fetchErr.message}`;
+      primaryFailReason = `Studyratna network error: ${fetchErr.message}`;
     }
 
-    // Any non-2xx from primary → fallback
     if (!primaryFailed && !response.ok) {
       primaryFailed = true;
-      primaryFailReason = `Primary returned HTTP ${response.status}`;
+      primaryFailReason = `Studyratna returned HTTP ${response.status}`;
     }
 
     if (!primaryFailed) {
@@ -556,13 +659,11 @@ module.exports = async function handler(req, res) {
       const encryptedText = jsonRes.encrypted;
 
       if (!encryptedText) {
-        // Missing encrypted field → fallback
         primaryFailed = true;
-        primaryFailReason = "Primary response missing encrypted field";
+        primaryFailReason = "Studyratna response missing encrypted field";
       }
 
       if (!primaryFailed) {
-        // Decryption process
         let decryptedText;
         try {
           const parts = encryptedText.split(":");
@@ -591,7 +692,6 @@ module.exports = async function handler(req, res) {
         }
 
         if (!primaryFailed) {
-          // Parse decrypted JSON
           let decryptedData;
           try {
             decryptedData = JSON.parse(decryptedText);
@@ -603,11 +703,10 @@ module.exports = async function handler(req, res) {
           if (!primaryFailed) {
             if (!decryptedData.success || !decryptedData.data) {
               primaryFailed = true;
-              primaryFailReason = "Primary decrypted payload returned success:false";
+              primaryFailReason = "Studyratna decrypted payload returned success:false";
             }
 
             if (!primaryFailed) {
-              // ── PRIMARY SUCCESS — return as before ──────────────────────
               const { videoUrl, signedUrl, clearkeys } = decryptedData.data;
 
               let fullUrl = videoUrl || "";
@@ -631,7 +730,7 @@ module.exports = async function handler(req, res) {
                   video: {
                     mpdUrl: fullUrl,
                     drm: true,
-                    source: "1",
+                    source: "4",
                   },
                   drm: {
                     kid: clearkeys[0].kid,
@@ -650,7 +749,7 @@ module.exports = async function handler(req, res) {
                   video: {
                     hlsUrl: proxyHlsUrl,
                     drm: false,
-                    source: "2",
+                    source: "4",
                   },
                 });
               }
@@ -661,21 +760,25 @@ module.exports = async function handler(req, res) {
     }
   } catch (err) {
     primaryFailed = true;
-    primaryFailReason = `Primary threw exception: ${err.message}`;
+    primaryFailReason = `Studyratna threw exception: ${err.message}`;
   }
 
-  // ─── 4. QUATERNARY SOURCE: Penpencil API ───────────────────────────────────
+  if (primaryFailed) {
+    console.warn(`[video.js] QUATERNARY (Studyratna) failed: ${primaryFailReason}`);
+  }
+
+  // ─── 5. LAST RESORT: Penpencil API (requires user Bearer token) ──────────
   const authHeader = req.headers.authorization || req.headers.Authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    console.warn(`[video.js] Primary failed (${primaryFailReason}). Trying Penpencil fallback for childId=${childId}`);
+    console.log(`[video.js] [5/5] Trying LAST RESORT: Penpencil API for childId=${childId}`);
     try {
       const penpencilResult = await tryPenpencilFallback(batchId, childId, authHeader, req);
       if (penpencilResult) {
         return res.status(200).json(penpencilResult);
       }
-      console.warn(`[video.js] Penpencil fallback failed or returned no streams for childId=${childId}`);
+      console.warn(`[video.js] LAST RESORT (Penpencil) failed for childId=${childId}`);
     } catch (penpencilErr) {
-      console.error(`[video.js] Penpencil fallback threw exception: ${penpencilErr.message}`);
+      console.error(`[video.js] LAST RESORT (Penpencil) threw exception: ${penpencilErr.message}`);
     }
   }
 
