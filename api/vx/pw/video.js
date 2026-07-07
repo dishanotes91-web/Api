@@ -10,38 +10,111 @@ const crypto = require("crypto");
 const { setCors } = require("../../../lib/pw");
 
 // ─── PRIMARY SOURCE: video-services.onrender.com ─────────────────────────────
-// No auth required. Returns MPD URL + DRM ClearKeys wrapped in JWTs.
+// No auth required.
+// awsVideo  → live lectures (CloudFront signed .m3u8)
+// penpencilvdo → recorded videos (MPD/HLS + DRM ClearKeys)
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Helper: fetch from video-services with a given urlType
+async function _fetchVideoServices(batchId, childId, urlType) {
+  const url = `https://video-services.onrender.com/api/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}&urlType=${encodeURIComponent(urlType)}`;
+  console.log(`[video.js] Fetching video-services (${urlType}): ${url}`);
+
+  const res = await fetch(url, {
+    method: "GET",
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+      "Accept": "application/json",
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    console.warn(`[video.js] video-services (${urlType}) returned status ${res.status}`);
+    return null;
+  }
+
+  const json = await res.json();
+  if (!json.success || !json.data) {
+    console.warn(`[video.js] video-services (${urlType}) returned success:false or no data`);
+    return null;
+  }
+  return json.data;
+}
+
+// Try awsVideo urlType first → handles live lectures with CloudFront signed HLS
+async function tryVideoServicesLive(batchId, childId, req) {
+  try {
+    const data = await _fetchVideoServices(batchId, childId, "awsVideo");
+    if (!data) return null;
+
+    // For live streams, data.url is a CloudFront signed .m3u8 URL
+    const liveUrl = data.url || "";
+
+    if (!liveUrl) {
+      console.warn("[video.js] video-services (awsVideo): no URL found");
+      return null;
+    }
+
+    // Verify this is actually a live/CloudFront .m3u8 stream (not a generic page)
+    const isLiveStream = liveUrl.includes(".m3u8");
+
+    if (!isLiveStream) {
+      console.warn("[video.js] video-services (awsVideo): URL doesn't look like a live CloudFront stream, skipping");
+      return null;
+    }
+
+    // Also try to extract the URL from Live_Streaming_Url JWT for a fresher token
+    let resolvedLiveUrl = liveUrl;
+    const liveStreamingJwt = data.videoDetails?.Live_Streaming_Url;
+    if (liveStreamingJwt && typeof liveStreamingJwt === "string") {
+      try {
+        const parts = liveStreamingJwt.split(".");
+        if (parts.length === 3) {
+          const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
+          if (payload.url && payload.url.includes(".m3u8")) {
+            resolvedLiveUrl = payload.url;
+            console.log("[video.js] video-services (awsVideo): extracted fresher URL from Live_Streaming_Url JWT");
+          }
+        }
+      } catch (jwtErr) {
+        console.warn(`[video.js] Failed to decode Live_Streaming_Url JWT: ${jwtErr.message}`);
+        // Fall through to use the original liveUrl
+      }
+    }
+
+    // Proxy the live CloudFront .m3u8 through our HLS proxy
+    const host = req.headers.host || "vxproxy.vercel.app";
+    const proto = req.headers["x-forwarded-proto"] || "https";
+    const base64Url = Buffer.from(resolvedLiveUrl).toString("base64");
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+    console.log("[video.js] video-services (awsVideo): LIVE stream resolution SUCCESS");
+    return {
+      success: true,
+      video: {
+        hlsUrl: proxyHlsUrl,
+        drm: false,
+        source: "1",
+        isLive: true,
+      },
+    };
+  } catch (err) {
+    console.error(`[video.js] tryVideoServicesLive exception: ${err.message}`);
+    return null;
+  }
+}
+
+// Try penpencilvdo urlType → handles recorded videos with DRM/HLS
 async function tryVideoServicesPrimary(batchId, childId, req) {
   try {
-    const url = `https://video-services.onrender.com/api/video-url-details?parentId=${encodeURIComponent(batchId)}&childId=${encodeURIComponent(childId)}&urlType=penpencilvdo`;
-    console.log(`[video.js] Trying video-services primary: ${url}`);
+    const data = await _fetchVideoServices(batchId, childId, "penpencilvdo");
+    if (!data) return null;
 
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (!res.ok) {
-      console.warn(`[video.js] video-services returned status ${res.status}`);
-      return null;
-    }
-
-    const json = await res.json();
-    if (!json.success || !json.data) {
-      console.warn("[video.js] video-services returned success:false or no data");
-      return null;
-    }
-
-    const data = json.data;
     const mpdUrl = data.url || data.videoDetails?.videoUrl || "";
 
     if (!mpdUrl) {
-      console.warn("[video.js] video-services: no MPD URL found in response");
+      console.warn("[video.js] video-services (penpencilvdo): no MPD URL found in response");
       return null;
     }
 
@@ -63,7 +136,7 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
     }
 
     if (kid && key) {
-      console.log(`[video.js] video-services: DRM resolution SUCCESS (kid=${kid.substring(0, 8)}...)`);
+      console.log(`[video.js] video-services (penpencilvdo): DRM resolution SUCCESS (kid=${kid.substring(0, 8)}...)`);
       return {
         success: true,
         video: {
@@ -85,7 +158,7 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
     const base64Url = Buffer.from(hlsUrl).toString("base64");
     const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
 
-    console.log("[video.js] video-services: HLS resolution SUCCESS (no DRM)");
+    console.log("[video.js] video-services (penpencilvdo): HLS resolution SUCCESS (no DRM)");
     return {
       success: true,
       video: {
@@ -584,21 +657,34 @@ module.exports = async function handler(req, res) {
 
   const isDebug = req.query.debug === "true" || req.query.Debug === "true";
 
-  // ─── 1. PRIMARY SOURCE: video-services.onrender.com ───────────────────────
-  console.log(`[video.js] [1/5] Trying PRIMARY: video-services.onrender.com for childId=${childId}`);
+  // ─── 0. LIVE STREAM CHECK: video-services (awsVideo) ──────────────────────
+  console.log(`[video.js] [0/6] Trying LIVE STREAM: video-services.onrender.com (awsVideo) for childId=${childId}`);
+  try {
+    const liveResult = await tryVideoServicesLive(batchId, childId, req);
+    if (liveResult) {
+      if (isDebug) liveResult.debug = { source: "video-services.onrender.com (awsVideo/live)" };
+      return res.status(200).json(liveResult);
+    }
+    console.warn(`[video.js] LIVE STREAM check returned no live stream for childId=${childId}`);
+  } catch (liveErr) {
+    console.error(`[video.js] LIVE STREAM check threw exception: ${liveErr.message}`);
+  }
+
+  // ─── 1. PRIMARY SOURCE: video-services.onrender.com (penpencilvdo) ────────
+  console.log(`[video.js] [1/6] Trying PRIMARY: video-services.onrender.com (penpencilvdo) for childId=${childId}`);
   try {
     const vsResult = await tryVideoServicesPrimary(batchId, childId, req);
     if (vsResult) {
-      if (isDebug) vsResult.debug = { source: "video-services.onrender.com" };
+      if (isDebug) vsResult.debug = { source: "video-services.onrender.com (penpencilvdo)" };
       return res.status(200).json(vsResult);
     }
-    console.warn(`[video.js] PRIMARY (video-services) returned no streams for childId=${childId}`);
+    console.warn(`[video.js] PRIMARY (video-services penpencilvdo) returned no streams for childId=${childId}`);
   } catch (vsErr) {
-    console.error(`[video.js] PRIMARY (video-services) threw exception: ${vsErr.message}`);
+    console.error(`[video.js] PRIMARY (video-services penpencilvdo) threw exception: ${vsErr.message}`);
   }
 
   // ─── 2. SECONDARY SOURCE: pimaxer.in ─────────────────────────────────────
-  console.log(`[video.js] [2/5] Trying SECONDARY: pimaxer.in for childId=${childId}`);
+  console.log(`[video.js] [2/6] Trying SECONDARY: pimaxer.in for childId=${childId}`);
   try {
     const pimaxerResult = await tryPimaxerFallback(batchId, childId, req);
     if (pimaxerResult) {
@@ -611,7 +697,7 @@ module.exports = async function handler(req, res) {
   }
 
   // ─── 3. TERTIARY SOURCE: PWThor ──────────────────────────────────────────
-  console.log(`[video.js] [3/5] Trying TERTIARY: PWThor for childId=${childId}`);
+  console.log(`[video.js] [3/6] Trying TERTIARY: PWThor for childId=${childId}`);
   const pwthorDebug = {};
   try {
     const pwthorResult = await tryPwthorFallback(batchId, childId, subjectId, req, res, pwthorDebug);
@@ -626,7 +712,7 @@ module.exports = async function handler(req, res) {
   }
 
   // ─── 4. QUATERNARY SOURCE: Studyratna API ────────────────────────────────
-  console.log(`[video.js] [4/5] Trying QUATERNARY: Studyratna API for childId=${childId}`);
+  console.log(`[video.js] [4/6] Trying QUATERNARY: Studyratna API for childId=${childId}`);
   let primaryFailed = false;
   let primaryFailReason = "";
 
@@ -770,7 +856,7 @@ module.exports = async function handler(req, res) {
   // ─── 5. LAST RESORT: Penpencil API (requires user Bearer token) ──────────
   const authHeader = req.headers.authorization || req.headers.Authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    console.log(`[video.js] [5/5] Trying LAST RESORT: Penpencil API for childId=${childId}`);
+    console.log(`[video.js] [5/6] Trying LAST RESORT: Penpencil API for childId=${childId}`);
     try {
       const penpencilResult = await tryPenpencilFallback(batchId, childId, authHeader, req);
       if (penpencilResult) {
