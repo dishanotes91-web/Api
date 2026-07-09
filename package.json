@@ -2,11 +2,16 @@
   "name": "pw-proxy-api",
   "version": "1.0.0",
   "description": "PW Proxy API — Vercel pe deploy hone wali",
+  "main": "server.js",
   "engines": {
     "node": ">=18.0.0"
   },
   "scripts": {
-    "dev": "vercel dev"
+    "dev": "vercel dev",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
   },
   "license": "MIT"
 }
