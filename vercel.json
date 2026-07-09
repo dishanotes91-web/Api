@@ -1,6 +1,13 @@
 {
   "version": 2,
   "regions": ["bom1"],
+  "redirects": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://vxproxy.onrender.com/api/:path*",
+      "statusCode": 307
+    }
+  ],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30
