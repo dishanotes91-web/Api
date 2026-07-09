@@ -188,33 +188,7 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
     const data = await _fetchVideoServices(batchId, childId, "penpencilvdo");
     if (!data || data === "live to vod") return null;
 
-    const playableHlsUrl = extractPlayableHlsUrl(data);
-
-    // Prefer HLS if available or non-DRM
-    if (playableHlsUrl) {
-      const authHeader = req.headers.authorization || req.headers.Authorization || "";
-      const host = req.headers.host || "vxproxy.vercel.app";
-      const proto = req.headers["x-forwarded-proto"] || "https";
-      const base64Url = Buffer.from(playableHlsUrl).toString("base64");
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
-
-      console.log(`[video.js] video-services (penpencilvdo): HLS resolution SUCCESS (URL=${playableHlsUrl.substring(0, 60)}...)`);
-      return {
-        success: true,
-        video: {
-          hlsUrl: proxyHlsUrl,
-          drm: false,
-          source: "1",
-        },
-      };
-    }
-
     const mpdUrl = data.url || data.videoDetails?.videoUrl || "";
-
-    if (!mpdUrl) {
-      console.warn("[video.js] video-services (penpencilvdo): no playable URL found in response");
-      return null;
-    }
 
     // Extract DRM keys from JWT if available
     let kid = "";
@@ -233,7 +207,8 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
       }
     }
 
-    if (kid && key) {
+    // 1. PRIMARY: Try DRM (DASH MPD + ClearKeys) first
+    if (mpdUrl && kid && key) {
       console.log(`[video.js] video-services (penpencilvdo): DRM resolution SUCCESS (kid=${kid.substring(0, 8)}...)`);
       return {
         success: true,
@@ -249,23 +224,48 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
       };
     }
 
-    // Fallback: convert MPD to HLS even if DRM is true but no keys are found (try our luck)
-    const authHeader = req.headers.authorization || req.headers.Authorization || "";
-    const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
-    const host = req.headers.host || "vxproxy.vercel.app";
-    const proto = req.headers["x-forwarded-proto"] || "https";
-    const base64Url = Buffer.from(hlsUrl).toString("base64");
-    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
+    // 2. FALLBACK: Try HLS (m3u8) if available
+    const playableHlsUrl = extractPlayableHlsUrl(data);
+    if (playableHlsUrl) {
+      const authHeader = req.headers.authorization || req.headers.Authorization || "";
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const base64Url = Buffer.from(playableHlsUrl).toString("base64");
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
 
-    console.log("[video.js] video-services (penpencilvdo): HLS fallback resolution (no DRM keys)");
-    return {
-      success: true,
-      video: {
-        hlsUrl: proxyHlsUrl,
-        drm: false,
-        source: "1",
-      },
-    };
+      console.log(`[video.js] video-services (penpencilvdo): HLS resolution FALLBACK (URL=${playableHlsUrl.substring(0, 60)}...)`);
+      return {
+        success: true,
+        video: {
+          hlsUrl: proxyHlsUrl,
+          drm: false,
+          source: "1",
+        },
+      };
+    }
+
+    // 3. SECONDARY FALLBACK: convert MPD to HLS even if DRM is true but no keys are found
+    if (mpdUrl) {
+      const authHeader = req.headers.authorization || req.headers.Authorization || "";
+      const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const base64Url = Buffer.from(hlsUrl).toString("base64");
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
+
+      console.log("[video.js] video-services (penpencilvdo): HLS fallback resolution (no DRM keys)");
+      return {
+        success: true,
+        video: {
+          hlsUrl: proxyHlsUrl,
+          drm: false,
+          source: "1",
+        },
+      };
+    }
+
+    console.warn("[video.js] video-services (penpencilvdo): no playable URL found in response");
+    return null;
   } catch (err) {
     console.error(`[video.js] tryVideoServicesPrimary exception: ${err.message}`);
     return null;
