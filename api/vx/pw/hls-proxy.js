@@ -28,6 +28,12 @@ module.exports = async function handler(req, res) {
       "Origin": "https://deltastudy.site",
     };
 
+    const clientIp = req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.socket.remoteAddress;
+    if (clientIp) {
+      fetchHeaders["X-Forwarded-For"] = clientIp;
+      fetchHeaders["True-Client-IP"] = clientIp.split(",")[0].trim();
+    }
+
     if (decodedUrl.includes("subodhpgcollege.site") || decodedUrl.includes("pwthor.live")) {
       fetchHeaders["Referer"] = "https://pwthor.live/";
       fetchHeaders["Origin"] = "https://pwthor.live";
@@ -334,4 +340,3 @@ module.exports = async function handler(req, res) {
     return res.status(500).send(`Proxy Error: ${error.message}`);
   }
 };
-
