@@ -115,8 +115,8 @@ async function tryVideoServicesLive(batchId, childId, req) {
 
     const playableHlsUrl = extractPlayableHlsUrl(data);
 
-    // If we resolved a non-DRM live or VOD HLS URL, return it
-    if (playableHlsUrl) {
+    // If we resolved a non-DRM live HLS URL, return it ONLY if it is currently ONGOING/LIVE
+    if (playableHlsUrl && data.status === "ONGOING") {
       const authHeader = req.headers.authorization || req.headers.Authorization || "";
       const host = req.headers.host || "vxproxy.vercel.app";
       const proto = req.headers["x-forwarded-proto"] || "https";
@@ -130,7 +130,7 @@ async function tryVideoServicesLive(batchId, childId, req) {
           hlsUrl: proxyHlsUrl,
           drm: false,
           source: "1",
-          isLive: data.status === "ONGOING",
+          isLive: true,
         },
       };
     }
