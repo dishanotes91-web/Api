@@ -37,6 +37,12 @@ module.exports = async function handler(req, res) {
         "Origin": isPenpencil ? "https://www.pw.live" : "https://deltastudy.site",
       };
 
+      const clientIp = req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || req.socket.remoteAddress;
+      if (clientIp) {
+        fetchHeaders["X-Forwarded-For"] = clientIp;
+        fetchHeaders["True-Client-IP"] = clientIp.split(",")[0].trim();
+      }
+
       if (isPenpencil) {
         fetchHeaders["client-id"] = "5eb393ee95fab7468a79d189";
         fetchHeaders["client-type"] = "WEB";
