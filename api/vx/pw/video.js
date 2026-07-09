@@ -760,6 +760,7 @@ module.exports = async function handler(req, res) {
     console.error(`[video.js] PRIMARY (video-services penpencilvdo) threw exception: ${vsErr.message}`);
   }
 
+  /*
   // ─── 2. SECONDARY SOURCE: pimaxer.in ─────────────────────────────────────
   console.log(`[video.js] [2/6] Trying SECONDARY: pimaxer.in for childId=${childId}`);
   try {
@@ -944,6 +945,7 @@ module.exports = async function handler(req, res) {
       console.error(`[video.js] LAST RESORT (Penpencil) threw exception: ${penpencilErr.message}`);
     }
   }
+  */
 
   return res.status(502).json({
     success: false,
