@@ -34,71 +34,148 @@ async function _fetchVideoServices(batchId, childId, urlType) {
     return null;
   }
 
-  const json = await res.json();
-  if (!json.success || !json.data) {
-    console.warn(`[video.js] video-services (${urlType}) returned success:false or no data`);
+  try {
+    const text = await res.text();
+    if (text.trim() === "live to vod") {
+      console.log(`[video.js] video-services (${urlType}) returned raw "live to vod" text`);
+      return "live to vod";
+    }
+    const json = JSON.parse(text);
+    if (!json.success || !json.data) {
+      console.warn(`[video.js] video-services (${urlType}) returned success:false or no data`);
+      return null;
+    }
+    return json.data;
+  } catch (parseErr) {
+    console.warn(`[video.js] video-services (${urlType}) failed to parse JSON: ${parseErr.message}`);
     return null;
   }
-  return json.data;
 }
 
-// Try awsVideo urlType first → handles live lectures with CloudFront signed HLS
+// Try awsVideo urlType first → handles live lectures with CloudFront signed HLS and VOD fallback when penpencilvdo is raw text
 async function tryVideoServicesLive(batchId, childId, req) {
   try {
     const data = await _fetchVideoServices(batchId, childId, "awsVideo");
-    if (!data) return null;
+    if (!data || data === "live to vod") return null;
 
-    // For live streams, data.url is a CloudFront signed .m3u8 URL
-    const liveUrl = data.url || "";
+    let resolvedLiveUrl = "";
 
-    if (!liveUrl) {
-      console.warn("[video.js] video-services (awsVideo): no URL found");
-      return null;
-    }
-
-    // Verify this is actually a live/CloudFront .m3u8 stream (not a generic page)
-    const isLiveStream = liveUrl.includes(".m3u8");
-
-    if (!isLiveStream) {
-      console.warn("[video.js] video-services (awsVideo): URL doesn't look like a live CloudFront stream, skipping");
-      return null;
-    }
-
-    // Also try to extract the URL from Live_Streaming_Url JWT for a fresher token
-    let resolvedLiveUrl = liveUrl;
-    const liveStreamingJwt = data.videoDetails?.Live_Streaming_Url;
-    if (liveStreamingJwt && typeof liveStreamingJwt === "string") {
+    // Helper: Decode JWT and extract URL if it contains .m3u8
+    function extractM3u8FromJwt(jwtStr) {
+      if (!jwtStr || typeof jwtStr !== "string") return "";
       try {
-        const parts = liveStreamingJwt.split(".");
+        const parts = jwtStr.split(".");
         if (parts.length === 3) {
           const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
           if (payload.url && payload.url.includes(".m3u8")) {
-            resolvedLiveUrl = payload.url;
-            console.log("[video.js] video-services (awsVideo): extracted fresher URL from Live_Streaming_Url JWT");
+            return payload.url;
           }
         }
-      } catch (jwtErr) {
-        console.warn(`[video.js] Failed to decode Live_Streaming_Url JWT: ${jwtErr.message}`);
-        // Fall through to use the original liveUrl
+      } catch (err) {
+        console.warn(`[video.js] Failed to decode JWT for m3u8: ${err.message}`);
+      }
+      return "";
+    }
+
+    // 1. Try to extract from hls_url JWT first (highly likely to contain the HLS URL)
+    if (data.videoDetails?.hls_url) {
+      resolvedLiveUrl = extractM3u8FromJwt(data.videoDetails.hls_url);
+      if (resolvedLiveUrl) {
+        console.log("[video.js] video-services (awsVideo): extracted URL from hls_url JWT");
       }
     }
 
-    // Proxy the live CloudFront .m3u8 through our HLS proxy
-    const host = req.headers.host || "vxproxy.vercel.app";
-    const proto = req.headers["x-forwarded-proto"] || "https";
-    const base64Url = Buffer.from(resolvedLiveUrl).toString("base64");
-    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+    // 2. Try to extract from Live_Streaming_Url JWT if not found
+    if (!resolvedLiveUrl && data.videoDetails?.Live_Streaming_Url) {
+      resolvedLiveUrl = extractM3u8FromJwt(data.videoDetails.Live_Streaming_Url);
+      if (resolvedLiveUrl) {
+        console.log("[video.js] video-services (awsVideo): extracted URL from Live_Streaming_Url JWT");
+      }
+    }
 
-    console.log("[video.js] video-services (awsVideo): LIVE stream resolution SUCCESS");
-    return {
-      success: true,
-      video: {
-        hlsUrl: proxyHlsUrl,
-        drm: false,
-        source: "1",
-        isLive: true,
-      },
-    };
+    // 3. Fall back to the direct data.url if it contains .m3u8
+    if (!resolvedLiveUrl && data.url && data.url.includes(".m3u8")) {
+      resolvedLiveUrl = data.url;
+      console.log("[video.js] video-services (awsVideo): using direct .m3u8 URL from data.url");
+    }
+
+    // If we resolved a live HLS URL, return it
+    if (resolvedLiveUrl) {
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const base64Url = Buffer.from(resolvedLiveUrl).toString("base64");
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+      console.log("[video.js] video-services (awsVideo): LIVE stream resolution SUCCESS");
+      return {
+        success: true,
+        video: {
+          hlsUrl: proxyHlsUrl,
+          drm: false,
+          source: "1",
+          isLive: true,
+        },
+      };
+    }
+
+    // 4. Fallback: If no .m3u8 but we have a .mpd URL, this is a VOD (live to VOD)
+    const mpdUrl = data.url || data.videoDetails?.videoUrl || "";
+    if (mpdUrl && mpdUrl.includes(".mpd")) {
+      console.log("[video.js] video-services (awsVideo): Found VOD MPD URL, checking DRM keys");
+
+      // Extract DRM keys from JWT if available
+      let kid = "";
+      let key = "";
+      const drmKeysJwt = data.videoDetails?.drmKeys;
+      if (drmKeysJwt && typeof drmKeysJwt === "string") {
+        try {
+          const parts = drmKeysJwt.split(".");
+          if (parts.length === 3) {
+            const payload = JSON.parse(Buffer.from(parts[1], "base64").toString("utf8"));
+            kid = payload.kid || "";
+            key = payload.key || "";
+          }
+        } catch (jwtErr) {
+          console.warn(`[video.js] Failed to decode drmKeys JWT: ${jwtErr.message}`);
+        }
+      }
+
+      if (kid && key) {
+        console.log(`[video.js] video-services (awsVideo): DRM VOD resolution SUCCESS (kid=${kid.substring(0, 8)}...)`);
+        return {
+          success: true,
+          video: {
+            mpdUrl: mpdUrl,
+            drm: true,
+            source: "1",
+          },
+          drm: {
+            kid: kid,
+            key: key,
+          },
+        };
+      }
+
+      // No DRM keys — try HLS VOD fallback
+      const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
+      const host = req.headers.host || "vxproxy.vercel.app";
+      const proto = req.headers["x-forwarded-proto"] || "https";
+      const base64Url = Buffer.from(hlsUrl).toString("base64");
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+
+      console.log("[video.js] video-services (awsVideo): HLS VOD resolution SUCCESS (no DRM)");
+      return {
+        success: true,
+        video: {
+          hlsUrl: proxyHlsUrl,
+          drm: false,
+          source: "1",
+        },
+      };
+    }
+
+    console.warn("[video.js] video-services (awsVideo): No playable live HLS (.m3u8) or VOD (.mpd) URL found");
+    return null;
   } catch (err) {
     console.error(`[video.js] tryVideoServicesLive exception: ${err.message}`);
     return null;
@@ -109,7 +186,7 @@ async function tryVideoServicesLive(batchId, childId, req) {
 async function tryVideoServicesPrimary(batchId, childId, req) {
   try {
     const data = await _fetchVideoServices(batchId, childId, "penpencilvdo");
-    if (!data) return null;
+    if (!data || data === "live to vod") return null;
 
     const mpdUrl = data.url || data.videoDetails?.videoUrl || "";
 
