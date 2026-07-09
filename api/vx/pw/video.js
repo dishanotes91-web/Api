@@ -117,10 +117,11 @@ async function tryVideoServicesLive(batchId, childId, req) {
 
     // If we resolved a non-DRM live or VOD HLS URL, return it
     if (playableHlsUrl) {
+      const authHeader = req.headers.authorization || req.headers.Authorization || "";
       const host = req.headers.host || "vxproxy.vercel.app";
       const proto = req.headers["x-forwarded-proto"] || "https";
       const base64Url = Buffer.from(playableHlsUrl).toString("base64");
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
 
       console.log(`[video.js] video-services (awsVideo): HLS resolution SUCCESS (URL=${playableHlsUrl.substring(0, 60)}...)`);
       return {
@@ -191,10 +192,11 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
 
     // Prefer HLS if available or non-DRM
     if (playableHlsUrl) {
+      const authHeader = req.headers.authorization || req.headers.Authorization || "";
       const host = req.headers.host || "vxproxy.vercel.app";
       const proto = req.headers["x-forwarded-proto"] || "https";
       const base64Url = Buffer.from(playableHlsUrl).toString("base64");
-      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+      const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
 
       console.log(`[video.js] video-services (penpencilvdo): HLS resolution SUCCESS (URL=${playableHlsUrl.substring(0, 60)}...)`);
       return {
@@ -248,11 +250,12 @@ async function tryVideoServicesPrimary(batchId, childId, req) {
     }
 
     // Fallback: convert MPD to HLS even if DRM is true but no keys are found (try our luck)
+    const authHeader = req.headers.authorization || req.headers.Authorization || "";
     const hlsUrl = mpdUrl.replace(/\.mpd(\?.*)?$/, ".m3u8$1");
     const host = req.headers.host || "vxproxy.vercel.app";
     const proto = req.headers["x-forwarded-proto"] || "https";
     const base64Url = Buffer.from(hlsUrl).toString("base64");
-    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=`;
+    const proxyHlsUrl = `${proto}://${host}/api/vx/pw/hls-proxy?url=${encodeURIComponent(base64Url)}&videoKey=&token=${encodeURIComponent(authHeader)}`;
 
     console.log("[video.js] video-services (penpencilvdo): HLS fallback resolution (no DRM keys)");
     return {
