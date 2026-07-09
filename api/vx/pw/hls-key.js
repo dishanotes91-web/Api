@@ -12,7 +12,7 @@ module.exports = async function handler(req, res) {
   setCors(res);
   if (req.method === "OPTIONS") return res.status(200).end();
 
-  const { videoKey, keyUrl } = req.query;
+  const { videoKey, keyUrl, token } = req.query;
   if (!videoKey && !keyUrl) {
     return res.status(400).json({ success: false, error: "Missing videoKey or keyUrl" });
   }
@@ -28,14 +28,28 @@ module.exports = async function handler(req, res) {
       }
     }
     try {
+      const fetchHeaders = {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Referer": "https://deltastudy.site/",
+        "Origin": "https://deltastudy.site",
+      };
+
+      if (targetKeyUrl.includes("penpencil") || targetKeyUrl.includes("pw.live")) {
+        fetchHeaders["Referer"] = "https://www.pw.live/";
+        fetchHeaders["Origin"] = "https://www.pw.live";
+        fetchHeaders["client-id"] = "5eb393ee95fab7468a79d189";
+        fetchHeaders["client-type"] = "WEB";
+        fetchHeaders["client-version"] = "4.6.5";
+        fetchHeaders["x-sdk-version"] = "0.0.20";
+
+        const authToken = token || "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJtb2JpbGUiOiI4MTA5OTQ0NzExIiwibmFtZSI6IkJoYXZpc2h5IiwiaWF0IjoxNzgzMjMxMjkwLCJleHAiOjE3OTEwMDcyOTB9.rO0xDMRjO-dAOMzwGEq0eY12qNiKpWUEvqB-KU5Ry7Q";
+        fetchHeaders["authorization"] = authToken;
+      }
+
       const keyRes = await fetch(targetKeyUrl, {
         method: "GET",
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-          "Referer": "https://deltastudy.site/",
-          "Origin": "https://deltastudy.site",
-        },
+        headers: fetchHeaders,
       });
 
       if (!keyRes.ok) {
