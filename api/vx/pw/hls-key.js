@@ -28,16 +28,16 @@ module.exports = async function handler(req, res) {
       }
     }
     try {
+      const isPenpencil = targetKeyUrl.includes("penpencil") || targetKeyUrl.includes("pw.live");
+      
       const fetchHeaders = {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Referer": "https://deltastudy.site/",
-        "Origin": "https://deltastudy.site",
+        "Referer": isPenpencil ? "https://www.pw.live/" : "https://deltastudy.site/",
+        "Origin": isPenpencil ? "https://www.pw.live" : "https://deltastudy.site",
       };
 
-      if (targetKeyUrl.includes("penpencil") || targetKeyUrl.includes("pw.live")) {
-        fetchHeaders["Referer"] = "https://www.pw.live/";
-        fetchHeaders["Origin"] = "https://www.pw.live";
+      if (isPenpencil) {
         fetchHeaders["client-id"] = "5eb393ee95fab7468a79d189";
         fetchHeaders["client-type"] = "WEB";
         fetchHeaders["client-version"] = "4.6.5";
